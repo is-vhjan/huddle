@@ -69,6 +69,7 @@ Error codes: `bad_request`, `unknown_op`, `not_found`, `not_allowed`, `tool_miss
 | `sbx.links` | `{ name: string, links: { id, hostPath, readOnly }[] }` | `{ rw: string \| null, ro: string \| null, skipped: { id, reason }[] }` |
 | `sbx.kit` | `{ caPem: string, format?: 2 \| 3 }` | `{ dir: string, format: 2 \| 3 }` |
 | `fbk.spec` | `{ cwd: string }` (same rules as `tool.run`'s `cwd`) | `{ text: string \| null }`: that folder's `.firebrick.yml` (a regular file, at most 64 KiB), `null` when there is none |
+| `project.file` | `{ cwd: string }` (same rules as `tool.run`'s `cwd`) | `{ text: string \| null, git?: { lines: (sha \| null)[], commits: { [sha]: { sha, author, time, summary } }, last } \| null }`: that folder's `huddle.json` (a regular file, at most 64 KiB) and who last changed each line (git with fixed arguments; `null` sha = not committed yet, `git: null` = no git or no repo). See [project-file.md](project-file.md). |
 | `ssh.key` | `{}` | `{ publicKey: string }` |
 | `ssh.host` | `{ alias, port, user, hostKey }` or `{ alias, remove: true }` | `{ publicKey: string \| null }` |
 

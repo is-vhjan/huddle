@@ -7,6 +7,7 @@ import { ensureImageForStart } from './base-images';
 import { resolveRuntime } from './runtime';
 import { IdeName, parseIde } from './ide';
 import { shellCommand } from './shell-command';
+import { reviewProjectRules, type DecideFile, type Mode } from './project-rules';
 
 export interface StartOptions {
   ide: string;
@@ -17,6 +18,8 @@ export interface StartOptions {
   image?: string;
   empty: boolean;
   vscodeConfig?: boolean;
+  /** What to do with huddle.json rule changes: ask (default), or apply/decline them all. */
+  projectRules?: Mode;
 }
 
 
@@ -90,6 +93,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
     workspaceDir?: string;
     mounts?: { hostPath: string; containerPath: string }[];
     containerWorkspace?: string;
+    projectRules?: DecideFile[];
   } = {
     imageName,
     containerName,
@@ -114,6 +118,13 @@ export async function runStart(opts: StartOptions): Promise<void> {
     // No local container runtime (e.g. HUDDLE_URL points elsewhere): leave it to the gateway.
   }
   if (rt) await ensureImageForStart(rt, ide, imageName);
+
+  // The project's huddle.json rules: shown and chosen here, applied by the gateway before the start.
+  const folders = resolvedMounts?.map((m) => m.hostPath) ?? (workspaceDir ? [workspaceDir] : []);
+  if (folders.length) {
+    const projectRules = await reviewProjectRules(containerName, folders, opts.projectRules ?? 'ask');
+    if (projectRules.length) body.projectRules = projectRules;
+  }
 
   const result = await post<StartResponse>('/api/docker/start', body);
 

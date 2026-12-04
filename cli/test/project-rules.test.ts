@@ -1,0 +1,48 @@
+import { describe, it, expect } from 'vitest';
+import { chooseProjectRules, describeChange, type CheckedFile } from '../src/project-rules';
+
+const change = (id: string, more: Record<string, unknown> = {}) => {
+  const [kind, key, fp] = id.split(':');
+  return { id, kind, label: 'new', item: { key, host: key, path: null, action: fp, pathOnly: false, noIntercept: false }, ...more } as any;
+};
+const file = (folder: string, pending: any[]): CheckedFile => ({ folder, status: 'ok', hash: 'h', pending, declined: [], managed: [], applied: [] });
+const noPrompt = async () => { throw new Error('should not ask'); };
+
+describe('describeChange', () => {
+  it('shows what changes, why, who and the risk', () => {
+    const c = change('change:a.com:allow', { current: 'deny', risky: 'deny → allow', item: { key: 'a.com', host: 'a.com', path: null, action: 'allow', reason: 'npm' },
+      commit: { sha: 'abcdef1234', author: 'Pieter', time: 0, summary: 'open npm' } });
+    expect(describeChange(c)).toMatch(/~ a\.com +deny → allow.*npm[\s\S]*Pieter · abcdef1 · open npm[\s\S]*deny → allow/);
+    expect(describeChange(change('add:b.com:deny', { commit: { sha: null } }))).toMatch(/\+ deny b\.com[\s\S]*not committed yet/);
+  });
+});
+
+describe('chooseProjectRules', () => {
+  const files = [file('/a', [change('add:a.com:allow'), change('add:b.com:deny')])];
+
+  it('applies or declines all with a flag, without asking', async () => {
+    expect(await chooseProjectRules(files, { mode: 'apply', interactive: false, prompt: noPrompt }))
+      .toEqual([{ folder: '/a', hash: 'h', decisions: { 'add:a.com:allow': 'apply', 'add:b.com:deny': 'apply' } }]);
+    expect((await chooseProjectRules(files, { mode: 'decline', interactive: false, prompt: noPrompt }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'decline', 'add:b.com:deny': 'decline' });
+  });
+
+  it('leaves everything for later without a terminal', async () => {
+    expect((await chooseProjectRules(files, { mode: 'ask', interactive: false, prompt: noPrompt }))[0].decisions).toEqual({});
+  });
+
+  it('asks all at once, or one by one', async () => {
+    const keys = (seq: string[]) => async () => seq.shift()!;
+    expect((await chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['L']) }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'later', 'add:b.com:deny': 'later' });
+    expect((await chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['r', 'a', 'd']) }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'apply', 'add:b.com:deny': 'decline' });
+    await expect(chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['q']) })).rejects.toThrow(/cancelled/);
+  });
+
+  it('never applies both sides of a conflict', async () => {
+    const two = [file('/a', [change('add:x.com:allow', { conflict: '/b' })]), file('/b', [change('add:x.com:deny', { conflict: '/a' })])];
+    const out = await chooseProjectRules(two, { mode: 'apply', interactive: false, prompt: noPrompt });
+    expect(out.map((f) => f.decisions)).toEqual([{ 'add:x.com:allow': 'apply' }, { 'add:x.com:deny': 'later' }]);
+  });
+});

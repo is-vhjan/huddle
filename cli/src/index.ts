@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { setBaseUrl, ApiError } from './api';
 import { runStart } from './start';
+import { runProjectRules, type Mode } from './project-rules';
 import { runExtensionList, runExtensionInstall, runExtensionRemove } from './extension';
 import { runFirewallList, runFirewallAdd, runFirewallDelete, runFirewallExport, runFirewallImport, runFirewallGroup, runFirewallFolder } from './firewall';
 import { runInit } from './init';
@@ -34,8 +35,8 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set(['url', 'ide', 'name', 'image', 'workspace', 'container', 'status', 'runtime', 'experiment', 'path', 'ca-path', 'output', 'out', 'workspace-root']);
-const BOOLEAN_FLAGS = new Set(['help', 'h', 'empty', 'i', 'interactive', 'version', 'v', 'deny', 'docker-socket', 'force', 'replace', 'no-vscode-config']);
-const COMMANDS = new Set(['start', 'config', 'firewall', 'fw', 'extension', 'ext', 'init', 'restart', 'experiment', 'migrate', 'pipe', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
+const BOOLEAN_FLAGS = new Set(['help', 'h', 'empty', 'apply-project-rules', 'decline-project-rules', 'i', 'interactive', 'version', 'v', 'deny', 'docker-socket', 'force', 'replace', 'no-vscode-config']);
+const COMMANDS = new Set(['start', 'project-rules', 'config', 'firewall', 'fw', 'extension', 'ext', 'init', 'restart', 'experiment', 'migrate', 'pipe', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -135,6 +136,8 @@ function printHelp(): void {
 Usage:
   huddle [options] [folder]          Start a devcontainer in the current or given folder
   huddle start [options] [folder]    Explicitly start a devcontainer
+  huddle project-rules [container]   Review a devcontainer's huddle.json rule changes
+                                     again (e.g. after a git pull)
   huddle init [options]              Pull the Huddle + devcontainer base images and
                                      start them via Docker or Podman
   huddle restart                     Recreate the gateway (e.g. to mount a changed
@@ -209,6 +212,9 @@ Start options:
   --image <image>                    Use a specific image. Any Debian/Ubuntu/Alpine image works:
                                      Huddle builds it once with its own layer on top
   --empty                            Empty container without a workspace
+  --apply-project-rules              Apply all of huddle.json's rule changes unasked
+  --decline-project-rules            Decline all of them unasked (default: ask; without
+                                     a terminal they wait for a review)
   --no-vscode-config                 Do not write the per-container attach config
                                      that makes VS Code open the workspace folder
 
@@ -307,7 +313,13 @@ async function main(): Promise<void> {
       image: flagString(flags, 'image'),
       empty: flagBool(flags, 'empty'),
       vscodeConfig: !flagBool(flags, 'no-vscode-config'),
+      projectRules: projectRulesMode(flags),
     });
+    return;
+  }
+
+  if (cmd === 'project-rules') {
+    await runProjectRules(sub, projectRulesMode(flags));
     return;
   }
 
@@ -520,6 +532,12 @@ function flagString(flags: Record<string, string | boolean>, ...names: string[])
 
 function flagBool(flags: Record<string, string | boolean>, ...names: string[]): boolean {
   return names.some((name) => flags[name] === true);
+}
+
+function projectRulesMode(flags: Record<string, string | boolean>): Mode {
+  const apply = flagBool(flags, 'apply-project-rules');
+  if (apply && flagBool(flags, 'decline-project-rules')) throw new Error('Choose --apply-project-rules or --decline-project-rules, not both.');
+  return apply ? 'apply' : flagBool(flags, 'decline-project-rules') ? 'decline' : 'ask';
 }
 
 main().catch((err: Error) => {

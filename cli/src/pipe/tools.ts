@@ -65,6 +65,11 @@ function candidates(bin: string): string[] {
 export function resolveTool(name: string): ResolvedTool {
   const spec = Object.prototype.hasOwnProperty.call(TOOLS, name) ? TOOLS[name] : undefined;
   if (!spec) return { error: new PipeError('not_allowed', `tool '${name}' is not allowlisted on the host`) };
+  return resolveBin(name, spec);
+}
+
+/** Finds one binary per `spec`. Also for git, which the agent only runs itself with fixed argv. */
+export function resolveBin(name: string, spec: ToolSpec): ResolvedTool {
 
   const override = process.env[spec.env]?.trim();
   const bins = override ? [override] : spec.bins;
@@ -213,6 +218,23 @@ export function checkToolCwd(cwd: unknown, huddleHome: string = CONFIG_DIR): str
     throw new PipeError('bad_request', `cwd must not be Huddle's own folder or inside it: ${cwd}`);
   }
   return real;
+}
+
+/**
+ * One small file in a project folder (checked like a tool's cwd), or null when
+ * there is none. The file itself, never a link to somewhere else on the host.
+ */
+export function readFolderFile(cwd: unknown, name: string, maxBytes: number, huddleHome: string = CONFIG_DIR): string | null {
+  const file = path.join(checkToolCwd(cwd, huddleHome), name);
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    return null;
+  }
+  if (!st.isFile()) throw new PipeError('bad_request', `${name} is not a regular file`);
+  if (st.size > maxBytes) throw new PipeError('bad_request', `${name} is larger than ${maxBytes} bytes`);
+  return fs.readFileSync(file, 'utf8');
 }
 
 export async function toolRun(args: Record<string, unknown>): Promise<ToolRunResult> {

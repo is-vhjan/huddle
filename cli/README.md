@@ -34,6 +34,8 @@ huddle firewall list -i
 
 `--mount <host>=<container>` mounts an additional folder, worktree-isolated like the main workspace, at the container path you choose. The left side is a host path (relative paths are resolved against the current directory); the right side must be an **absolute** container path. Repeatable — pass one per folder — and cannot be combined with `--workspace`/`--empty`. Two mounts may not target the same container path.
 
+A `huddle.json` in the project folder holds the project's shared firewall rules. `huddle start` shows what it would change for the container and asks per change: apply, decline or later. `huddle project-rules [container]` asks again for a running container. See [docs/project-file.md](../docs/project-file.md).
+
 `--workspace-root <path>` sets the absolute container path the IDE opens as its project root. It requires at least one `--mount`. Without it the root defaults to the deepest directory the mount targets share, so the example above opens `/workspaces` and shows `backend/` and `frontend/` inside it. Mount targets that share nothing fall back to `/workspaces`.
 
 ```bash
@@ -115,6 +117,8 @@ Main flags:
 --image <image>
 --empty
 --no-vscode-config
+--apply-project-rules        (apply all of huddle.json's rule changes unasked)
+--decline-project-rules      (decline them all unasked; default: ask per change)
 -i, --interactive
 --container <name>
 --status <requested|allow|deny>

@@ -29,6 +29,7 @@ import { fsList, fsResolve, toHuddlePath } from './fs-list';
 import { availableTools, toolRun, toolsInfo } from './tools';
 import { sbxKit } from './sbx-kit';
 import { fbkSpec } from './fbk-spec';
+import { projectFile } from './project-file';
 import { sbxLinks } from './sbx-links';
 import { sshHost, sshKey } from './ssh-hosts';
 
@@ -75,6 +76,8 @@ async function dispatch(req: PipeRequest, maxEntries: number): Promise<unknown> 
       return sbxKit(args);
     case 'fbk.spec':
       return fbkSpec(args);
+    case 'project.file':
+      return projectFile(args);
     case 'ssh.key':
       return sshKey(args);
     case 'ssh.host':
