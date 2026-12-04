@@ -1,0 +1,207 @@
+// The project file's firewall rules for one devcontainer (docs/project-file.md):
+// reads huddle.json through the host pipe, shows what it would change
+// (project-rules-diff.ts) and applies only what the user chose. The gateway
+// re-reads and re-diffs on every decision: rule content never comes from the client.
+
+import crypto from 'crypto';
+import type { FastifyInstance } from 'fastify';
+import { db, logAudit } from './db';
+import { notifyStateChanged } from './events';
+import { ensurePathModeMarker } from './rules';
+import { hostPipe, HostPipe, HostPipeError } from './host-pipe';
+import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
+import { fingerprint, parseProjectFile, ProjectFileError, type ProjectItem } from './project-file';
+import { diffProjectRules, type Change, type Decision, type FileDiff, type GitInfo, type RuleRow } from './project-rules-diff';
+
+export const PROJECT_RULE_SOURCE = 'project-file';
+type Pipe = Pick<HostPipe, 'call'>;
+export type Choice = 'apply' | 'decline' | 'later';
+export interface DecideFile { folder: string; hash: string; decisions?: Record<string, Choice> }
+
+export class ProjectRulesError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+interface ReadFile {
+  folder: string;
+  status: 'none' | 'unavailable' | 'invalid' | 'ok';
+  error?: string;
+  hash?: string;
+  skipped?: string[];
+  items?: ProjectItem[];
+  git?: GitInfo | null;
+}
+
+const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const MAX_FOLDERS = 20;
+const CHOICES = new Set(['apply', 'decline', 'later']);
+
+function checkContainer(name: unknown): string {
+  if (typeof name !== 'string' || !CONTAINER_RE.test(name)) throw new ProjectRulesError(400, 'invalid_request', 'container must be a container name');
+  return name;
+}
+
+function checkFolder(raw: unknown): string {
+  const folder = normalizeHostPath(typeof raw === 'string' ? raw : '');
+  const problem = hostPathError(folder) ?? huddleHomeMountError(folder, true);
+  if (problem) throw new ProjectRulesError(400, 'invalid_request', `folder ${problem}: "${String(raw)}"`);
+  return folder;
+}
+
+function checkList<T>(list: unknown, what: string): T[] {
+  if (!Array.isArray(list) || list.length > MAX_FOLDERS) throw new ProjectRulesError(400, 'invalid_request', `${what} must be a list of at most ${MAX_FOLDERS}`);
+  return list;
+}
+
+async function readFile(pipe: Pipe, folder: string): Promise<ReadFile> {
+  let reply: { text: string | null; git?: GitInfo | null };
+  try {
+    reply = await pipe.call('project.file', { cwd: folder }, { timeoutMs: 15_000 });
+  } catch (err) {
+    if (!(err instanceof HostPipeError)) throw err;
+    const error = err.code === 'unknown_op' ? 'the Huddle CLI on this machine is too old to read huddle.json; update it' : err.message;
+    return { folder, status: 'unavailable', error };
+  }
+  if (reply.text === null) return { folder, status: 'none' };
+  const hash = crypto.createHash('sha256').update(reply.text).digest('hex');
+  try {
+    return { folder, status: 'ok', hash, ...parseProjectFile(reply.text), git: reply.git ?? null };
+  } catch (err) {
+    if (err instanceof ProjectFileError) return { folder, status: 'invalid', hash, error: err.message };
+    throw err;
+  }
+}
+
+function loadRows(container: string): RuleRow[] {
+  return db.prepare(
+    `SELECT r.domain, r.container_id, r.path_pattern, r.status, r.path_mode, r.no_intercept, r.group_id, r.source, g.name AS group_name
+       FROM rules r LEFT JOIN firewall_groups g ON g.id = r.group_id
+      WHERE r.container_id = ? OR r.container_id IS NULL`,
+  ).all(container) as RuleRow[];
+}
+
+function loadDecisions(container: string): Decision[] {
+  const rows = db.prepare(`SELECT * FROM project_rule_decisions WHERE container_name = ?`).all(container) as any[];
+  return rows.map((r) => ({ ...r, entry: JSON.parse(r.entry), commit: r.commit_info ? JSON.parse(r.commit_info) : null }));
+}
+
+function diff(container: string, files: ReadFile[]): FileDiff[] {
+  const ok = files.filter((f) => f.status === 'ok').map((f) => ({ folder: f.folder, items: f.items!, git: f.git ?? null }));
+  return diffProjectRules(container, ok, loadRows(container), loadDecisions(container));
+}
+
+/** Puts one change into the container's rules, as an ordinary per-container rule. */
+function applyChange(container: string, c: Change): void {
+  const { host, path, action, noIntercept, pathOnly } = c.item;
+  const where = `domain = ? COLLATE NOCASE AND container_id = ? AND COALESCE(path_pattern, '') = ?`;
+  if (c.kind === 'remove') {
+    db.prepare(`DELETE FROM rules WHERE ${where}`).run(host, container, path ?? '');
+    return;
+  }
+  if (!pathOnly) {
+    const updated = db.prepare(
+      `UPDATE rules SET status = ?, no_intercept = ?, path_mode = 0, expires_at = NULL, source = ?, updated_at = unixepoch() WHERE ${where}`,
+    ).run(action, noIntercept ? 1 : 0, PROJECT_RULE_SOURCE, host, container, path ?? '');
+    if (updated.changes === 0) {
+      db.prepare(`INSERT INTO rules (domain, container_id, status, path_pattern, no_intercept, source) VALUES (?, ?, ?, ?, ?, ?)`)
+        .run(host, container, action, path, noIntercept ? 1 : 0, PROJECT_RULE_SOURCE);
+    }
+  }
+  // Path rules only work with the host in path mode (rules.ts); a path-only host is just that.
+  if (pathOnly || path !== null) ensurePathModeMarker(host, container, undefined, PROJECT_RULE_SOURCE);
+}
+
+function saveDecision(container: string, folder: string, c: Change, state: 'applied' | 'declined' | 'later'): void {
+  // Later again on the same version keeps its date: "waiting since".
+  db.prepare(
+    `INSERT INTO project_rule_decisions (container_name, folder, item_key, fingerprint, kind, state, entry, commit_info)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (container_name, folder, item_key) DO UPDATE SET
+       decided_at = CASE WHEN state = excluded.state AND fingerprint = excluded.fingerprint AND kind = excluded.kind
+                         THEN decided_at ELSE unixepoch() END,
+       fingerprint = excluded.fingerprint, kind = excluded.kind, state = excluded.state,
+       entry = excluded.entry, commit_info = excluded.commit_info`,
+  ).run(container, folder, c.item.key, fingerprint(c.item), c.kind, state, JSON.stringify(c.item), c.commit ? JSON.stringify(c.commit) : null);
+}
+
+/** What each folder's huddle.json would change for `container`, and what was decided before. Read-only. */
+export async function checkProjectRules(container: unknown, folders: unknown, pipe: Pipe = hostPipe) {
+  const name = checkContainer(container);
+  const files = await Promise.all(checkList(folders, 'folders').map((f) => readFile(pipe, checkFolder(f))));
+  const diffs = diff(name, files);
+  return files.map(({ folder, status, error, hash, skipped, git }) => ({
+    folder, status, error, hash, skipped, lastCommit: git?.last ?? null,
+    ...(diffs.find((d) => d.folder === folder) ?? { pending: [], declined: [], managed: [], applied: [] }),
+  }));
+}
+
+/**
+ * Applies what the user chose for each pending change; anything not chosen stays
+ * Later. Refused (409) when a file changed since the user saw it.
+ */
+export async function decideProjectRules(container: unknown, files: unknown, pipe: Pipe = hostPipe) {
+  const name = checkContainer(container);
+  const input = checkList<DecideFile>(files, 'files').map((f) => ({ ...f, folder: checkFolder(f?.folder) }));
+  const read = await Promise.all(input.map((f) => readFile(pipe, f.folder)));
+  read.forEach((f, i) => {
+    if (f.status !== 'ok' || f.hash !== input[i].hash) {
+      throw new ProjectRulesError(409, 'file_changed', `huddle.json in ${f.folder} changed since it was checked; check it again`);
+    }
+  });
+
+  // Pending changes not chosen stay Later; a declined one changes only when chosen ("apply now").
+  const chosen = diff(name, read).flatMap((d, i) => {
+    const picked = input[i].decisions ?? {};
+    return [
+      ...d.pending.map((c) => ({ folder: d.folder, c, choice: picked[c.id] ?? 'later' })),
+      ...d.declined.filter((c) => picked[c.id]).map((c) => ({ folder: d.folder, c, choice: picked[c.id] })),
+    ];
+  });
+  const applying = new Map<string, string>();
+  for (const { folder, c, choice } of chosen) {
+    if (!CHOICES.has(choice)) throw new ProjectRulesError(400, 'invalid_request', `unknown choice "${String(choice)}"`);
+    if (choice !== 'apply') continue;
+    if (applying.has(c.item.key) && applying.get(c.item.key) !== folder) {
+      throw new ProjectRulesError(400, 'conflict', `${c.item.key}: two huddle.json files want this differently; apply only one`);
+    }
+    applying.set(c.item.key, folder);
+  }
+
+  db.transaction(() => {
+    for (const { folder, c, choice } of chosen) {
+      if (choice === 'apply') applyChange(name, c);
+      saveDecision(name, folder, c, choice === 'apply' ? 'applied' : choice === 'decline' ? 'declined' : 'later');
+    }
+  })();
+  for (const { folder, c, choice } of chosen.filter((x) => x.choice === 'apply')) {
+    const commit = c.commit ? (c.commit.sha ?? 'not committed') : 'no git';
+    logAudit({ containerId: name, domain: c.item.host, action: 'project-rules:apply', path: `${c.kind} ${c.item.key} (${fingerprint(c.item)}) from ${folder}/huddle.json @ ${commit}` });
+  }
+  if (chosen.some((x) => x.choice === 'apply')) notifyStateChanged();
+  const count = (choice: Choice) => chosen.filter((x) => x.choice === choice).length;
+  return { applied: count('apply'), declined: count('decline'), later: count('later') };
+}
+
+export function sendProjectRulesError(reply: { code(n: number): { send(b: unknown): unknown } }, err: unknown) {
+  if (err instanceof ProjectRulesError) return reply.code(err.status).send({ error: err.code, message: err.message });
+  throw err;
+}
+
+export function registerProjectRulesRoutes(app: FastifyInstance, pipe: Pipe = hostPipe): void {
+  app.post<{ Body: { container?: string; folders?: string[] } }>('/api/project-rules/check', async (req, reply) => {
+    try {
+      return { files: await checkProjectRules(req.body?.container, req.body?.folders, pipe) };
+    } catch (err) {
+      return sendProjectRulesError(reply, err);
+    }
+  });
+  app.post<{ Body: { container?: string; files?: DecideFile[] } }>('/api/project-rules/decide', async (req, reply) => {
+    try {
+      return await decideProjectRules(req.body?.container, req.body?.files, pipe);
+    } catch (err) {
+      return sendProjectRulesError(reply, err);
+    }
+  });
+}

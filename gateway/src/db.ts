@@ -149,6 +149,20 @@ export function initDb(): void {
       mapping_id INTEGER NOT NULL,
       PRIMARY KEY (workspace_dir, mapping_id)
     );
+    -- What the user decided per rule of a project's huddle.json, per container
+    -- (project-rules.ts). Kept like the container's rules: past a removal.
+    CREATE TABLE IF NOT EXISTS project_rule_decisions (
+      container_name TEXT NOT NULL,
+      folder TEXT NOT NULL COLLATE NOCASE,
+      item_key TEXT NOT NULL COLLATE NOCASE,
+      fingerprint TEXT NOT NULL,
+      kind TEXT NOT NULL,          -- add | change | remove
+      state TEXT NOT NULL,         -- applied | declined | later
+      entry TEXT NOT NULL,         -- JSON: the file's rule item as decided on
+      commit_info TEXT,            -- JSON: who last changed it in git, if known
+      decided_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      PRIMARY KEY (container_name, folder, item_key)
+    );
     CREATE TABLE IF NOT EXISTS approved_host_ports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       container_id TEXT NOT NULL,
@@ -232,7 +246,7 @@ export function initDb(): void {
   }
   // Firewall groups (#69): a rule may belong to one group (NULL = ungrouped).
   // added_by records the operator identity that created it (shown as "you" in
-  // the UI); source is 'manual' or 'startup-folder' (loaded from the team folder).
+  // the UI); source is 'manual', 'startup-folder' (loaded from the team folder) or 'project-file' (a project's huddle.json, project-rules.ts).
   if (!cols.some(c => c.name === 'group_id')) {
     db.exec('ALTER TABLE rules ADD COLUMN group_id INTEGER');
   }

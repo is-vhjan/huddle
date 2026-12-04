@@ -44,6 +44,7 @@ import { validateEnvVarName, validateEnvValue } from './env-mappings';
 import { containerPathError, defaultMultiMountWorkspace } from './workspace-root';
 import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
 import { registerHostPipeRoutes } from './host-pipe-routes';
+import { registerProjectRulesRoutes, decideProjectRules, ProjectRulesError, sendProjectRulesError, type DecideFile } from './project-rules';
 import { DOCKER_ACTIONS, getEffectivePolicies, isKnownAction } from './docker-actions';
 import { ensurePathModeMarker, settlePathRule, createOperatorRule, DuplicateRuleError } from './rules';
 import { sbxTrustsHuddleCa } from './environments/sbx-store';
@@ -975,10 +976,12 @@ export async function createApiServer(): Promise<FastifyInstance> {
     cpus?: string;
     envMappingIds?: number[];
     rememberEnvMappings?: boolean;
+    /** The user's choices on the project's huddle.json rules (project-rules.ts), applied before the start. */
+    projectRules?: DecideFile[];
   } }>(
     '/api/docker/start',
     async (req, reply) => {
-      const { imageName, workspaceDir, mounts, containerWorkspace: containerWorkspaceOverride, containerName, ideName, empty, isolated, presentableName: presentableNameOverride, memory, cpus, envMappingIds, rememberEnvMappings: remember } = req.body;
+      const { imageName, workspaceDir, mounts, containerWorkspace: containerWorkspaceOverride, containerName, ideName, empty, isolated, presentableName: presentableNameOverride, memory, cpus, envMappingIds, rememberEnvMappings: remember, projectRules } = req.body;
       if (!imageName || !containerName) {
         return reply.code(400).send({ error: 'imageName and containerName required' });
       }
@@ -1064,12 +1067,13 @@ export async function createApiServer(): Promise<FastifyInstance> {
         // An isolated container runs untrusted code: it starts without anything
         // an operator once granted a container with the same name. Only when
         // no such container exists: an existing one keeps its rights.
-        if (params.isolated) {
-          if (await containerNameTaken(containerName)) {
-            return reply.code(409).send({ error: `Container '${containerName}' already exists. Remove it first.` });
-          }
-          clearContainerAuthorizations(containerName);
+        // Project rules too: a taken name must not get the decisions meant for a new container.
+        if ((params.isolated || projectRules?.length) && await containerNameTaken(containerName)) {
+          return reply.code(409).send({ error: `Container '${containerName}' already exists. Remove it first.` });
         }
+        if (params.isolated) clearContainerAuthorizations(containerName);
+        // Before the start, so the chosen rules hold from the container's first request.
+        if (projectRules?.length) await decideProjectRules(containerName, projectRules);
         const id = await createAndStartContainer(params);
         // "Remember for this workspace directory" — only after a successful
         // start, and only when there is a directory to key on (#108).
@@ -1079,6 +1083,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
         // IDE at the mount without re-deriving the path itself (#136).
         return { id, containerName, containerWorkspace };
       } catch (err: any) {
+        if (err instanceof ProjectRulesError) return sendProjectRulesError(reply, err);
         return reply.code(500).send({ error: err.message });
       }
     }
@@ -1690,6 +1695,8 @@ export async function createApiServer(): Promise<FastifyInstance> {
 
   // ── Host pipe: host folders + environments (docs/host-pipe.md) ─────────────
   registerHostPipeRoutes(app);
+  // ── Project file: huddle.json rules, reviewed before they apply (docs/project-file.md)
+  registerProjectRulesRoutes(app);
 
   // ── Approved Host Ports (per container) ──────────────────────────────────────
   app.get<{ Params: { name: string } }>(

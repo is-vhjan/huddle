@@ -1,0 +1,97 @@
+import { describe, it, expect } from 'vitest';
+import { parseProjectFile } from '../src/project-file';
+import { diffProjectRules, type RuleRow, type Decision, type GitInfo } from '../src/project-rules-diff';
+
+const C = 'dc-shop';
+const items = (rules: unknown[]) => parseProjectFile(JSON.stringify({ version: 1, firewall: { rules } })).items;
+const row = (domain: string, status: RuleRow['status'], more: Partial<RuleRow> = {}): RuleRow => ({
+  domain, container_id: C, path_pattern: null, status, path_mode: 0, no_intercept: 0, group_id: null, group_name: null, source: 'manual', ...more,
+});
+const decision = (key: string, fingerprint: string, state: Decision['state'], more: Partial<Decision> = {}): Decision => ({
+  folder: '/p', item_key: key, fingerprint, kind: 'add', state, decided_at: 100, commit: null,
+  entry: items([{ host: key, action: fingerprint as 'allow' | 'deny' }])[0], ...more,
+});
+const diff = (fileItems: ReturnType<typeof items>, rows: RuleRow[] = [], decisions: Decision[] = [], git: GitInfo | null = null) =>
+  diffProjectRules(C, [{ folder: '/p', items: fileItems, git }], rows, decisions)[0];
+const summary = (changes: { kind: string; item: { key: string }; label: string }[]) => changes.map((c) => `${c.kind} ${c.item.key} ${c.label}`);
+
+describe('diffProjectRules', () => {
+  it('first time: every rule is a new add; a pending request is resolved by it', () => {
+    const d = diff(items([{ host: 'a.com', action: 'allow' }, { host: 'b.com', action: 'allow' }]), [row('b.com', 'requested')]);
+    expect(summary(d.pending)).toEqual(['add a.com new', 'add b.com new']);
+    expect(d.pending[1].note).toMatch(/pending request/);
+  });
+
+  it('shows nothing for a rule the container already has', () => {
+    expect(diff(items([{ host: 'a.com', action: 'allow' }]), [row('a.com', 'allow')]).pending).toEqual([]);
+  });
+
+  it('a different setting is a change, deny → allow flagged', () => {
+    const [c] = diff(items([{ host: 'a.com', action: 'allow' }]), [row('a.com', 'deny')]).pending;
+    expect([c.kind, c.current, c.risky]).toEqual(['change', 'deny', 'deny → allow']);
+  });
+
+  it('flags wildcards and TLS inspection off, and notes an opposite global rule', () => {
+    const d = diff(items([{ host: '*.a.com', action: 'allow' }, { host: 'b.com', action: 'allow', tlsInspection: false }]),
+      [row('*.a.com', 'deny', { container_id: null })]);
+    expect(d.pending.map((c) => c.risky)).toEqual(['wildcard host', 'TLS inspection off']);
+    expect(d.pending[0].note).toMatch(/global rule blocks/);
+  });
+
+  it('declined stays away until that rule changes in the file', () => {
+    const declined = decision('a.com', 'allow', 'declined');
+    expect(diff(items([{ host: 'a.com', action: 'allow' }]), [], [declined]).declined).toHaveLength(1);
+    expect(diff(items([{ host: 'a.com', action: 'allow' }]), [], [declined]).pending).toEqual([]);
+    const d = diff(items([{ host: 'a.com', action: 'allow', tlsInspection: false }]), [], [declined]);
+    expect(summary(d.pending)).toEqual(['add a.com declined-earlier']);
+  });
+
+  it('later stays pending, labelled with when', () => {
+    const [c] = diff(items([{ host: 'a.com', action: 'allow' }]), [], [decision('a.com', 'allow', 'later')]).pending;
+    expect([c.label, c.since]).toEqual(['waiting', 100]);
+  });
+
+  it('offers a removal only for an applied rule the container still has as applied', () => {
+    const applied = decision('old.com', 'allow', 'applied');
+    expect(summary(diff([], [row('old.com', 'allow')], [applied]).pending)).toEqual(['remove old.com new']);
+    expect(diff([], [row('old.com', 'deny')], [applied]).pending).toEqual([]); // the user changed it: theirs
+    expect(diff([], [], [applied]).pending).toEqual([]);
+    expect(diff([], [row('mine.com', 'allow')]).pending).toEqual([]); // never the user's own rules
+    expect(summary(diff([], [row('old.com', 'allow')], [{ ...applied, kind: 'remove', state: 'later' }]).pending))
+      .toEqual(['remove old.com waiting']);
+  });
+
+  it('a rule from a group or the team folder is managed elsewhere', () => {
+    const d = diff(items([{ host: 'a.com', action: 'allow' }, { host: 'b.com', action: 'allow' }]),
+      [row('a.com', 'deny', { group_id: 3, group_name: 'OpenAI' }), row('b.com', 'deny', { source: 'startup-folder' })]);
+    expect(d.pending).toEqual([]);
+    expect(d.managed.map((c) => c.managedBy)).toEqual(['group OpenAI', 'the team rules folder']);
+  });
+
+  it('a path-only host matches a path-mode row whatever its status', () => {
+    const fileItems = items([{ host: 'a.com', action: 'allow', paths: ['/x'] }]);
+    const rows = [row('a.com', 'allow', { path_mode: 1 }), row('a.com', 'allow', { path_pattern: '/x' })];
+    expect(diff(fileItems, rows).pending).toEqual([]);
+  });
+
+  it('marks two files that disagree on a rule', () => {
+    const [a, b] = diffProjectRules(C, [
+      { folder: '/a', items: items([{ host: 'x.com', action: 'allow' }]), git: null },
+      { folder: '/b', items: items([{ host: 'x.com', action: 'deny' }]), git: null },
+    ], [], []);
+    expect([a.pending[0].conflict, b.pending[0].conflict]).toEqual(['/b', '/a']);
+  });
+
+  it('names the newest commit of the rule, or not committed yet', () => {
+    const fileItems = items([{ host: 'a.com', action: 'allow' }]).map((i) => ({ ...i, lines: [1, 2] }));
+    const sha1 = '1'.repeat(40);
+    const sha2 = '2'.repeat(40);
+    const git: GitInfo = {
+      lines: [sha1, sha2],
+      commits: { [sha1]: { sha: sha1, author: 'An', time: 1, summary: 'old' }, [sha2]: { sha: sha2, author: 'Pieter', time: 2, summary: 'allow a' } },
+      last: null,
+    };
+    expect(diff(fileItems, [], [], git).pending[0].commit).toMatchObject({ author: 'Pieter', summary: 'allow a' });
+    expect(diff(fileItems, [], [], { ...git, lines: [sha1, null] }).pending[0].commit).toEqual({ sha: null });
+  });
+});
