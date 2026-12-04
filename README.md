@@ -443,6 +443,16 @@ selection) restores loose rules.
 `POST /api/rules/import[?container=<id|__global__>]` with body
 `{ "mode": "merge" | "replace", "rules": [ ... ] }`.
 
+### Project rules (`huddle.json`)
+
+A project can keep the rules it needs in a `huddle.json` in its root, shared through git
+([example](examples/huddle.json)). Huddle never applies it silently. When you start a devcontainer, or click
+**Check now** on its page after a `git pull`, Huddle lists what the file would change against what the container
+has. Each change comes with its reason and who changed it in which commit. You choose **Apply**, **Decline** or
+**Later** per rule; a declined rule only comes back when it changes in the file. `huddle start` asks the same in
+the terminal, and `huddle project-rules [container]` reviews a running container again. See
+[docs/project-file.md](docs/project-file.md).
+
 ---
 
 ## AI configuration

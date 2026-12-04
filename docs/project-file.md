@@ -1,0 +1,94 @@
+# The project file: `huddle.json`
+
+A project can keep the firewall rules it needs in a `huddle.json` in its root. The file is in git, so the
+whole team shares it and changes to it go through review. Huddle never applies it on its own: when the file
+differs from what a devcontainer has, Huddle shows the changes and the user decides **per rule**.
+
+## The file
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/infosupport/huddle/main/schemas/huddle.schema.json",
+  "version": 1,
+  "firewall": {
+    "rules": [
+      { "host": "registry.npmjs.org", "action": "allow", "reason": "npm install" },
+      { "host": "*.githubusercontent.com", "action": "allow" },
+      { "host": "api.github.com", "action": "allow", "paths": ["/repos/infosupport/*"] },
+      { "host": "nexus.corp.local", "action": "allow", "tlsInspection": false },
+      { "host": "telemetry.example.com", "action": "deny" }
+    ]
+  }
+}
+```
+
+| Field | | Meaning |
+|---|---|---|
+| `host` | required | An exact host or a `*.domain` wildcard. No bare `*`, scheme, port or path. Each host at most once. |
+| `action` | required | `allow` or `deny`. |
+| `paths` | optional, only with `allow` | Only these paths are allowed. Any other path on the host is held as a request (path mode). |
+| `tlsInspection` | optional | `false` turns TLS inspection off for the host. Not allowed together with `paths`. |
+| `reason` | optional, ≤ 200 chars | Shown to whoever reviews the change. |
+
+Validation is fail-closed: an unknown field in a rule, a bad host or a newer `version` makes the whole file
+invalid. Nothing from an invalid file is offered, and the error names the rule. Unknown top-level sections are
+skipped with a note, so a file written for a newer Huddle still works in an older one. Caps: 64 KiB, 500 rules,
+50 paths per rule. [`schemas/huddle.schema.json`](../schemas/huddle.schema.json) gives editors autocompletion.
+
+Applied rules are ordinary rules **for that one devcontainer** (scope = its name). They're marked `huddle.json`
+in the firewall lists. Other containers and global rules are never touched.
+
+## What the user sees
+
+Huddle compares the file with what the container has **right now**, one item per host and per path:
+
+- **`+` add**: in the file, and the container has no rule for it (or only a pending request).
+- **`~` change**: the container has the rule with other settings, e.g. `deny → allow`.
+- **`−` remove**: the user applied it from the file before, it's gone from the file now, and the container still
+  has it exactly as applied. A rule the user changed since, or their own rules, never show up here.
+
+Each change shows the `reason`, and who changed it in git: `author · commit · message · when`, or **not committed
+yet**. Risky changes are flagged with ⚠ (wildcard allow, TLS inspection off, deny → allow, removing a block). A
+rule that a firewall group or the team rules folder manages is shown, but the file can't change it. When two
+mounted folders' files disagree on a rule, both are shown and only one can be applied.
+
+The user picks per change:
+
+| | Asked again? |
+|---|---|
+| **Apply** | No. The rule is in the container. |
+| **Decline** | Only when that rule changes in the file. Listed under *Declined*, where it can still be applied. |
+| **Later** (anything left untouched) | Yes: at every start and on the container page, without blocking anything. |
+
+Nothing is pre-selected. Declining a removal keeps the rule as the user's own.
+
+## Where
+
+- **Start dialog** (portal): once the folder and name are set, a *Project rules* section lists the changes, with
+  *Select all* / *Deselect all*. The Start button sums up the choices (`Start (2 apply · 1 decline · 3 later)`).
+  The gateway applies them before the container starts, so its first request already has them.
+- **Container page**, firewall tab: *Project rules* with Waiting / Declined / Applied, *Check now* (e.g. after a
+  `git pull`) and *Save choices*.
+- **CLI**: `huddle start` lists the changes and asks `[A]pply all / [D]ecline all / [L]ater / [r] one by one`.
+  `--apply-project-rules` / `--decline-project-rules` skip the question. Without a terminal, everything stays
+  Later. `huddle project-rules [container]` reviews a running container again.
+
+## How it works
+
+- The gateway can't see project folders, so the host agent reads the file: host-pipe op `project.file { cwd }`
+  ([host-pipe.md](host-pipe.md)). Only `<cwd>/huddle.json` is read: a regular file (no link), at most 64 KiB, in a
+  folder checked like `tool.run`'s `cwd`. For the commit info the agent runs git itself, with fixed arguments only
+  (`rev-parse`, `log -1`, `blame --porcelain` on `huddle.json`). No git or no repo: no commit info, everything else
+  works the same.
+- A decision is sent back with the hash of the file the user saw. The gateway **re-reads and re-compares** the
+  file, and only applies changes it computed itself. Rule content from the client is never used. If the file
+  changed in between, it refuses with `409 file_changed` and the client shows the new list.
+- Decisions are kept per container, folder and rule (`project_rule_decisions`), with the rule's settings
+  (fingerprint) and its commit. Like the container's rules, they outlive a removed container.
+- Every applied change goes to the audit log as `project-rules:apply`, with the file and commit.
+
+API: `POST /api/project-rules/check { container, folders }` and
+`POST /api/project-rules/decide { container, files: [{ folder, hash, decisions: { <changeId>: "apply" | "decline" | "later" } }] }`.
+`POST /api/docker/start` takes the same `files` as `projectRules`.
+
+Not (yet): sandboxes (sbx/fbk), other sections than `firewall`, and exporting a container's rules as a `huddle.json`.
