@@ -207,6 +207,7 @@ type StatusFilter = 'all' | 'allow' | 'deny' | 'path';
                       } @else {
                         <span class="pill" [class.pill--allow]="r.status === 'allow'" [class.pill--deny]="r.status === 'deny'">{{ r.status === 'allow' ? 'Allowed' : 'Denied' }}</span>
                         @if (r.no_intercept) { <span class="pill pill--notls" title="TLS inspection is off: a raw tunnel, request content is not seen">TLS off</span> }
+                        @if (r.source === 'project-file') { <span class="pill pill--folder" title="Applied from the project's huddle.json">huddle.json</span> }
                       }
                     </td>
                     <td class="grp__scope">

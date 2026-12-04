@@ -105,7 +105,13 @@
         }
 
         <label for="start-name">Container name</label>
-        <input id="start-name" type="text" [(ngModel)]="containerName" (input)="nameTouched = true" placeholder="devcontainer-my-project" />
+        <input id="start-name" type="text" [(ngModel)]="containerName" (input)="nameTouched = true; scheduleRulesCheck()" placeholder="devcontainer-my-project" />
+
+        @if (projectFiles.length) {
+          <label>Project rules</label>
+          <p class="mount-hint">Changes in the project's huddle.json against what this container has. Nothing is applied unless you choose Apply.</p>
+          <app-project-rules-review [files]="projectFiles" [choices]="projectChoices" />
+        }
 
         @if (folderPickerOpen) {
           <app-folder-picker-modal [multiple]="true"
@@ -119,7 +125,7 @@
         @if (status) { <p class="form-status">{{ status }}</p> }
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" [disabled]="loading" (click)="confirm()">Start</button>
+        <button class="btn btn-primary" [disabled]="loading" (click)="confirm()">{{ startLabel() }}</button>
         <button class="btn btn-ghost" (click)="close()">Cancel</button>
       </div>
     </div>

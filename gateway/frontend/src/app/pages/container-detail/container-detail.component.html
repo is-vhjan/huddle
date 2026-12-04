@@ -135,6 +135,9 @@
     </section>
 
     <!-- All firewall rules for this container + global, organised by group (#69) -->
+    <!-- The project's huddle.json rules: waiting, declined and applied (docs/project-file.md) -->
+    <app-project-rules-panel [container]="name" [labels]="cfg?.Labels" (changed)="load()" />
+
     <app-firewall-groups-panel [container]="name" />
   }
 

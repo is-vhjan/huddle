@@ -8,6 +8,8 @@ import { EnvMapping } from '../../../core/services/api.service';
 import { FmtBytesPipe } from '../../pipes/fmt-bytes.pipe';
 import { FolderSelectComponent } from '../../components/folder-select/folder-select.component';
 import { FolderPickerModalComponent } from '../folder-picker-modal/folder-picker-modal.component';
+import { ProjectRulesFile } from '../../../core/services/api.service';
+import { ProjectRuleChoices, ProjectRulesReviewComponent, countChoices, toDecisions } from '../../components/project-rules-review/project-rules-review.component';
 
 // Remembers the last-used multi-folder layout so the modal pre-fills it next time.
 const REMEMBER_KEY = 'huddle.start-modal.v1';
@@ -22,7 +24,7 @@ interface RememberedLayout {
   changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-start-container-modal',
   standalone: true,
-  imports: [FormsModule, FmtBytesPipe, FolderSelectComponent, FolderPickerModalComponent],
+  imports: [FormsModule, FmtBytesPipe, FolderSelectComponent, FolderPickerModalComponent, ProjectRulesReviewComponent],
   templateUrl: './start-container-modal.component.html',
   styles: [`
     .mount-row { display: flex; gap: .5rem; align-items: center; }
@@ -82,6 +84,12 @@ export class StartContainerModalComponent {
   private envSelectionTouched = false;
   private envLoadedKey = '';
   private envRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // The project's huddle.json rule changes (docs/project-file.md): shown when
+  // there is something to decide or a file Huddle could not read.
+  projectFiles: ProjectRulesFile[] = [];
+  projectChoices: ProjectRuleChoices = new Map();
+  private rulesKey = '';
+  private rulesTimer: ReturnType<typeof setTimeout> | null = null;
 
   get open() { return this.modalService.startOpen(); }
 
@@ -113,6 +121,9 @@ export class StartContainerModalComponent {
     this.rememberEnvMappings = false;
     this.envSelectionTouched = false;
     this.envLoadedKey = '';
+    this.projectFiles = [];
+    this.projectChoices = new Map();
+    this.rulesKey = '';
     this.restoreRemembered();
     this.loadEnvMappings();
     this.applyDefaultIde();
@@ -256,7 +267,9 @@ export class StartContainerModalComponent {
     this.scheduleEnvRefresh();
   }
 
+  // Called on every folder change: the project rules depend on the folders and the name.
   private updateAutoName(): void {
+    this.scheduleRulesCheck();
     if (this.nameTouched) return;
     if (this.empty) {
       this.containerName = 'devcontainer-empty';
@@ -327,10 +340,51 @@ export class StartContainerModalComponent {
       empty: this.empty,
       envMappingIds: [...this.selectedEnvMappingIds],
       rememberEnvMappings: this.rememberEnvMappings && !!this.envRememberKey(),
+      projectRules: toDecisions(this.projectFiles, this.projectChoices),
     }).subscribe({
       next: () => { this.remember(); this.loading = false; this.modalService.closeStart(); this.state.loadAll(); },
-      error: (err) => { this.error = err.message; this.status = ''; this.loading = false; },
+      error: (err) => {
+        this.error = err.message; this.status = ''; this.loading = false;
+        // huddle.json changed after it was shown: show the new list instead.
+        if (err.code === 'file_changed') { this.rulesKey = ''; this.scheduleRulesCheck(); }
+      },
     });
+  }
+
+  startLabel(): string {
+    if (!this.projectFiles.some((f) => f.pending.length)) return 'Start';
+    const n = countChoices(this.projectFiles, this.projectChoices);
+    return `Start (${n.apply} apply · ${n.decline} decline · ${n.later} later)`;
+  }
+
+  private projectFolders(): string[] {
+    if (this.empty) return [];
+    if (this.mode === 'multi') return this.mounts.map((m) => m.hostPath.trim()).filter(Boolean);
+    return this.workspace.trim() ? [this.workspace.trim()] : [];
+  }
+
+  // Typed character by character, like the env mappings: check on a pause, and
+  // drop an answer for folders or a name that have changed since.
+  scheduleRulesCheck(): void {
+    if (this.rulesTimer !== null) clearTimeout(this.rulesTimer);
+    this.rulesTimer = setTimeout(() => {
+      this.rulesTimer = null;
+      const folders = this.projectFolders();
+      const key = [this.containerName, ...folders].join('\n');
+      if (key === this.rulesKey) return;
+      this.rulesKey = key;
+      this.projectFiles = [];
+      this.projectChoices = new Map();
+      if (!folders.length || !this.containerName) return;
+      this.api.checkProjectRules(this.containerName, folders).subscribe({
+        next: ({ files }) => {
+          if (key !== this.rulesKey) return;
+          this.projectFiles = files.filter((f) => f.status === 'unavailable' || f.status === 'invalid' || f.pending.length);
+        },
+        // A bad folder name while typing, or an older gateway: nothing to show, never blocks a start.
+        error: () => {},
+      });
+    }, 400);
   }
 
   private remember(): void {

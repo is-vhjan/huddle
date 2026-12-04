@@ -149,6 +149,37 @@ export interface ApiError extends Error {
   code?: string;
 }
 
+// ── Project file: huddle.json rules (gateway/src/project-rules*.ts) ──────────
+export type ProjectRuleChoice = 'apply' | 'decline' | 'later';
+export type ProjectRuleCommit = { sha: string; author: string; time: number; summary: string } | { sha: null };
+export interface ProjectRuleChange {
+  id: string;
+  kind: 'add' | 'change' | 'remove';
+  item: { key: string; host: string; path: string | null; action: 'allow' | 'deny'; pathOnly: boolean; noIntercept: boolean; reason?: string };
+  current?: string;
+  commit?: ProjectRuleCommit | null;
+  label: 'new' | 'waiting' | 'declined-earlier';
+  since?: number;
+  declinedCommit?: ProjectRuleCommit | null;
+  risky?: string;
+  note?: string;
+  conflict?: string;
+  managedBy?: string;
+}
+export interface ProjectRulesFile {
+  folder: string;
+  status: 'none' | 'unavailable' | 'invalid' | 'ok';
+  error?: string;
+  hash?: string;
+  skipped?: string[];
+  lastCommit?: ProjectRuleCommit | null;
+  pending: ProjectRuleChange[];
+  declined: ProjectRuleChange[];
+  managed: ProjectRuleChange[];
+  applied: { item_key: string; entry: ProjectRuleChange['item']; commit: ProjectRuleCommit | null; decided_at: number }[];
+}
+export interface ProjectRulesDecision { folder: string; hash: string; decisions: Record<string, ProjectRuleChoice> }
+
 /** The gateway could not reach the host agent: `huddle pipe start` has not run. */
 export function isHostPipeOffline(e: unknown): boolean {
   const err = e as ApiError | null;
@@ -357,7 +388,16 @@ export class ApiService {
     return this.handle(this.http.get<{ imageName: string; ide: string }>('/api/docker/base-image', { params: { ide } }));
   }
 
-  startContainer(params: { image: string; ide: string; workspace: string; mounts?: { hostPath: string; containerPath: string }[]; containerName: string; empty?: boolean; envMappingIds?: number[]; rememberEnvMappings?: boolean }): Observable<{ id: string; containerName: string }> {
+  /** What each folder's huddle.json would change for `container` (docs/project-file.md). */
+  checkProjectRules(container: string, folders: string[]): Observable<{ files: ProjectRulesFile[] }> {
+    return this.handle(this.http.post<{ files: ProjectRulesFile[] }>('/api/project-rules/check', { container, folders }));
+  }
+
+  decideProjectRules(container: string, files: ProjectRulesDecision[]): Observable<{ applied: number; declined: number; later: number }> {
+    return this.handle(this.http.post<{ applied: number; declined: number; later: number }>('/api/project-rules/decide', { container, files }));
+  }
+
+  startContainer(params: { image: string; ide: string; workspace: string; mounts?: { hostPath: string; containerPath: string }[]; containerName: string; empty?: boolean; envMappingIds?: number[]; rememberEnvMappings?: boolean; projectRules?: ProjectRulesDecision[] }): Observable<{ id: string; containerName: string }> {
     return this.handle(this.http.post<{ id: string; containerName: string }>('/api/docker/start', {
       imageName: params.image,
       // No containerWorkspace: the gateway derives the IDE project root from the
@@ -371,6 +411,7 @@ export class ApiService {
       empty: params.empty === true,
       envMappingIds: params.envMappingIds ?? [],
       rememberEnvMappings: params.rememberEnvMappings === true,
+      ...(params.projectRules?.length ? { projectRules: params.projectRules } : {}),
     }));
   }
 

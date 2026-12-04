@@ -15,6 +15,7 @@ import { ContainerTerminalComponent } from '../../shared/components/container-te
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { DockerRightsPanelComponent } from '../../shared/components/docker-rights-panel/docker-rights-panel.component';
 import { FirewallGroupsPanelComponent } from '../firewall/firewall-groups-panel.component';
+import { ProjectRulesPanelComponent } from './project-rules-panel.component';
 import { BehaviorSubject, skip } from 'rxjs';
 
 interface DetailData {
@@ -44,7 +45,7 @@ function openToolboxLink(link: string): string {
   changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-container-detail',
   standalone: true,
-  imports: [AsyncPipe, RouterLink, RelTimePipe, DatePipe, FormsModule, PendingRequestsComponent, PathAllowlistComponent, ContainerTerminalComponent, IconComponent, DockerRightsPanelComponent, FirewallGroupsPanelComponent],
+  imports: [AsyncPipe, RouterLink, RelTimePipe, DatePipe, FormsModule, PendingRequestsComponent, PathAllowlistComponent, ContainerTerminalComponent, IconComponent, DockerRightsPanelComponent, FirewallGroupsPanelComponent, ProjectRulesPanelComponent],
   templateUrl: './container-detail.component.html',
   styleUrl: './container-detail.component.css',
 })
