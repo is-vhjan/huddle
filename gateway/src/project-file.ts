@@ -45,27 +45,36 @@ function unknownField(obj: Record<string, unknown>, allowed: Set<string>, where:
 }
 
 /**
- * The lines of each object in the `rules` array, in order, keeping only lines
+ * The lines of each object in `firewall.rules`, in order, keeping only lines
  * with content (a `"`), so a moved brace doesn't make a rule look changed.
+ * Follows the keys at each depth, so a `rules` elsewhere doesn't count, and a
+ * repeated key takes the last one, as JSON.parse does.
  */
 function ruleLines(text: string): number[][] {
-  const m = /(?<!\\)"rules"\s*:\s*\[/.exec(text);
-  if (!m) return [];
-  const out: number[][] = [];
   const all = text.split('\n');
-  let line = text.slice(0, m.index + m[0].length).split('\n').length;
+  const keys: string[] = [];
+  let out: number[][] = [];
   let depth = 0;
+  let line = 1;
   let start = 0;
-  for (let i = m.index + m[0].length; i < text.length; i++) {
+  let str = '';
+  const inRules = () => depth === 3 && keys[1] === 'firewall' && keys[2] === 'rules';
+  for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '\n') line++;
-    else if (ch === '"') for (i++; i < text.length && text[i] !== '"'; i++) { if (text[i] === '\\') i++; }
-    else if (ch === '{' && depth++ === 0) start = line;
-    else if (ch === '}' && --depth === 0) {
-      const lines: number[] = [];
-      for (let l = start; l <= line; l++) if (all[l - 1].includes('"')) lines.push(l);
-      out.push(lines);
-    } else if (ch === ']' && depth === 0) break;
+    else if (ch === '"') {
+      const from = i + 1;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === '\\') i++;
+      str = text.slice(from, i);
+    } else if (ch === ':') keys[depth] = str;
+    else if (ch === '{' || ch === '[') {
+      if (inRules()) start = line;
+      else if (ch === '[' && depth === 2 && keys[1] === 'firewall' && keys[2] === 'rules') out = [];
+      keys[++depth] = '';
+    } else if (ch === '}' || ch === ']') {
+      depth--;
+      if (ch === '}' && inRules()) out.push(Array.from({ length: line - start + 1 }, (_, k) => start + k).filter((l) => all[l - 1].includes('"')));
+    }
   }
   return out;
 }

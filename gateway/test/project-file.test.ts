@@ -68,4 +68,17 @@ describe('parseProjectFile', () => {
     const lines = Object.fromEntries(parseProjectFile(text).items.map((i) => [i.key, i.lines]));
     expect(lines).toEqual({ 'a.com': [4], 'b.com': [6, 7, 8, 9], 'b.com/x': [6, 7, 8, 9] });
   });
+
+  it('takes the lines from firewall.rules only, and from the last one like JSON.parse', () => {
+    const text = [
+      '{ "version": 1,',                                             // 1
+      '  "extra": { "rules": [ { "host": "x" } ] },',                 // 2
+      '  "firewall": { "rules": [ { "host": "old.com" } ] },',       // 3
+      '  "firewall": { "rules": [',                                   // 4
+      '    { "host": "a.com", "action": "allow" }',                   // 5
+      '  ] }',                                                        // 6
+      '}',                                                            // 7
+    ].join('\n');
+    expect(parseProjectFile(text).items.map((i) => [i.key, i.lines])).toEqual([['a.com', [5]]]);
+  });
 });
