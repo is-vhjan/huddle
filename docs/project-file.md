@@ -26,7 +26,7 @@ differs from what a devcontainer has, Huddle shows the changes and the user deci
 |---|---|---|
 | `host` | required | An exact host or a `*.domain` wildcard. No bare `*`, scheme, port or path. Each host at most once. |
 | `action` | required | `allow` or `deny`. |
-| `paths` | optional, only with `allow` | Only these paths are allowed. Any other path on the host is held as a request (path mode). |
+| `paths` | optional, only with `allow` | Only these paths are allowed. Any other path on the host is held as a request (path mode). A path is only applied together with its host's "only listed paths" change. |
 | `tlsInspection` | optional | `false` turns TLS inspection off for the host. Not allowed together with `paths`. |
 | `reason` | optional, ≤ 200 chars | Shown to whoever reviews the change. |
 
@@ -47,7 +47,8 @@ Huddle compares the file with what the container has **right now**, one item per
 - **`−` remove**: the user applied it from the file before, it's gone from the file now, and the container still
   has it exactly as applied. A rule the user changed since, or their own rules, never show up here.
 
-Each change shows the `reason`, and who changed it in git: `author · commit · message · when`, or **not committed
+A path change needs its host in path mode, so it can only be applied together with the host's *only listed paths*
+change; removing that host also removes the file's path rules for it. Each change shows the `reason`, and who changed it in git: `author · commit · message · when`, or **not committed
 yet**. Risky changes are flagged with ⚠ (wildcard allow, TLS inspection off, deny → allow, removing a block). A
 rule that a firewall group or the team rules folder manages is shown, but the file can't change it. When two
 mounted folders' files disagree on a rule, both are shown and only one can be applied.
@@ -56,11 +57,12 @@ The user picks per change:
 
 | | Asked again? |
 |---|---|
-| **Apply** | No. The rule is in the container. |
+| **Apply** | No, while the container has the rule as applied. If it loses it (deleted by hand), it is offered again. |
 | **Decline** | Only when that rule changes in the file. Listed under *Declined*, where it can still be applied. |
 | **Later** (anything left untouched) | Yes: at every start and on the container page, without blocking anything. |
 
-Nothing is pre-selected. Declining a removal keeps the rule as the user's own.
+Nothing is pre-selected. Only a Decline hides a rule. Declining a removal keeps the rule as the user's own; a
+rule the file brings back after a removal is offered again as new.
 
 ## Where
 
@@ -79,10 +81,15 @@ Nothing is pre-selected. Declining a removal keeps the rule as the user's own.
   ([host-pipe.md](host-pipe.md)). Only `<cwd>/huddle.json` is read: a regular file (no link), at most 64 KiB, in a
   folder checked like `tool.run`'s `cwd`. For the commit info the agent runs git itself, with fixed arguments only
   (`rev-parse`, `log -1`, `blame --porcelain` on `huddle.json`). No git or no repo: no commit info, everything else
-  works the same.
+  works the same. The folder may be one a devcontainer could write to (a folder that isn't a repo is mounted as
+  is), so nothing in its repo config may run: git blames only the committed file (`blame --no-textconv HEAD`, no
+  clean filter, no fsmonitor, no signature checks, no network) and the agent matches the uncommitted lines
+  itself.
 - A decision is sent back with the hash of the file the user saw. The gateway **re-reads and re-compares** the
   file, and only applies changes it computed itself. Rule content from the client is never used. If the file
-  changed in between, it refuses with `409 file_changed` and the client shows the new list.
+  changed in between, it refuses with `409 file_changed` and the client shows the new list. If the agent can't read the file
+  anymore, it refuses with `503 unavailable`; the client checks again, and a start then goes ahead without that
+  file.
 - Decisions are kept per container, folder and rule (`project_rule_decisions`), with the rule's settings
   (fingerprint) and its commit. Like the container's rules, they outlive a removed container.
 - Every applied change goes to the audit log as `project-rules:apply`, with the file and commit.

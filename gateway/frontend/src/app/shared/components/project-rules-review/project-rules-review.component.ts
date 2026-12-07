@@ -90,6 +90,7 @@ const rel = new RelTimePipe();
           @if (c.risky) { <div class="pr-warn">⚠ {{ c.risky }}</div> }
           @if (c.note) { <div class="pr-muted">{{ c.note }}</div> }
           @if (c.conflict) { <div class="pr-warn">conflicts with huddle.json in {{ c.conflict }}: apply only one</div> }
+          @if (c.needs) { <div class="pr-muted">only together with the host's "only listed paths" change</div> }
           @if (c.managedBy) { <div class="pr-muted">managed by {{ c.managedBy }}; change it there</div> }
         </div>
         @if (!c.managedBy) {
@@ -140,6 +141,12 @@ export class ProjectRulesReviewComponent {
     const key = keyOf(f.folder, c.id);
     if (opt === (pending ? 'later' : 'decline')) this.choices.delete(key);
     else this.choices.set(key, opt);
+    // A path goes with its host's "only listed paths" change: applying the path applies
+    // the host too, and taking Apply off the host takes it off its paths.
+    const all = [...f.pending, ...f.declined];
+    const host = all.find((x) => x.id === c.needs);
+    if (opt === 'apply' && host) this.choices.set(keyOf(f.folder, host.id), 'apply');
+    if (opt !== 'apply') for (const p of all) if (p.needs === c.id) this.choices.delete(keyOf(f.folder, p.id));
     // Two files can't both set one rule: applying one puts the other back to Later.
     if (opt !== 'apply' || !c.conflict) return;
     const other = this.files.find((x) => x.folder === c.conflict);

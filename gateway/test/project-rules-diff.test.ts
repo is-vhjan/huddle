@@ -9,7 +9,7 @@ const row = (domain: string, status: RuleRow['status'], more: Partial<RuleRow> =
 });
 const decision = (key: string, fingerprint: string, state: Decision['state'], more: Partial<Decision> = {}): Decision => ({
   folder: '/p', item_key: key, fingerprint, kind: 'add', state, decided_at: 100, commit: null,
-  entry: items([{ host: key, action: fingerprint as 'allow' | 'deny' }])[0], ...more,
+  entry: items([{ host: key.split('/')[0], action: fingerprint as 'allow' | 'deny' }])[0], ...more,
 });
 const diff = (fileItems: ReturnType<typeof items>, rows: RuleRow[] = [], decisions: Decision[] = [], git: GitInfo | null = null) =>
   diffProjectRules(C, [{ folder: '/p', items: fileItems, git }], rows, decisions)[0];
@@ -59,6 +59,30 @@ describe('diffProjectRules', () => {
     expect(diff([], [row('mine.com', 'allow')]).pending).toEqual([]); // never the user's own rules
     expect(summary(diff([], [row('old.com', 'allow')], [{ ...applied, kind: 'remove', state: 'later' }]).pending))
       .toEqual(['remove old.com waiting']);
+  });
+
+  it('only a Decline hides a rule: an applied removal or an applied rule the container lost comes back', () => {
+    const fileItems = items([{ host: 'a.com', action: 'allow' }]);
+    expect(summary(diff(fileItems, [], [decision('a.com', 'allow', 'applied', { kind: 'remove' })]).pending)).toEqual(['add a.com new']);
+    expect(summary(diff(fileItems, [], [decision('a.com', 'allow', 'declined', { kind: 'remove' })]).pending)).toEqual(['add a.com new']);
+    const lost = diff(fileItems, [], [decision('a.com', 'allow', 'applied')]);
+    expect(summary(lost.pending)).toEqual(['add a.com new']);
+    expect(lost.applied).toEqual([]);
+  });
+
+  it('keeps the case of a path when it looks up a decision', () => {
+    const fileItems = items([{ host: 'a.com', action: 'allow', paths: ['/Org'] }]);
+    const d = diff(fileItems, [row('a.com', 'deny', { path_mode: 1 })], [decision('a.com/Org', 'allow', 'declined')]);
+    expect(d.pending).toEqual([]);
+    expect(d.declined.map((c) => c.item.key)).toEqual(['a.com/Org']);
+  });
+
+  it("a path needs its host's path-mode change, and is managed with a managed host", () => {
+    const fileItems = items([{ host: 'a.com', action: 'allow', paths: ['/x'] }]);
+    expect(diff(fileItems).pending.map((c) => c.needs)).toEqual([undefined, 'add:a.com:path-only']);
+    expect(diff(fileItems, [row('a.com', 'deny', { path_mode: 1 })]).pending.map((c) => c.needs)).toEqual([undefined]);
+    const managed = diff(fileItems, [row('a.com', 'deny', { group_id: 3, group_name: 'G' })]);
+    expect(managed.managed.map((c) => [c.item.key, c.managedBy])).toEqual([['a.com', 'group G'], ['a.com/x', 'group G']]);
   });
 
   it('a rule from a group or the team folder is managed elsewhere', () => {

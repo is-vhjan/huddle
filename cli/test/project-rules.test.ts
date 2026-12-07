@@ -37,7 +37,19 @@ describe('chooseProjectRules', () => {
       .toEqual({ 'add:a.com:allow': 'later', 'add:b.com:deny': 'later' });
     expect((await chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['r', 'a', 'd']) }))[0].decisions)
       .toEqual({ 'add:a.com:allow': 'apply', 'add:b.com:deny': 'decline' });
+    expect((await chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['R', 'd', 'a']) }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'decline', 'add:b.com:deny': 'apply' });
     await expect(chooseProjectRules(files, { mode: 'ask', interactive: true, prompt: keys(['q']) })).rejects.toThrow(/cancelled/);
+  });
+
+  it("applies a path only together with its host's change", async () => {
+    const host = change('add:a.com:path-only');
+    const path = change('add:a.com/x:allow', { needs: 'add:a.com:path-only' });
+    const keys = (seq: string[]) => async () => seq.shift()!;
+    expect((await chooseProjectRules([file('/a', [host, path])], { mode: 'ask', interactive: true, prompt: keys(['r', 'd', 'a']) }))[0].decisions)
+      .toEqual({ 'add:a.com:path-only': 'decline', 'add:a.com/x:allow': 'later' });
+    expect((await chooseProjectRules([file('/a', [host, path])], { mode: 'apply', interactive: false, prompt: noPrompt }))[0].decisions)
+      .toEqual({ 'add:a.com:path-only': 'apply', 'add:a.com/x:allow': 'apply' });
   });
 
   it('never applies both sides of a conflict', async () => {

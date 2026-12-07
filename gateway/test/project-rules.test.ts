@@ -52,16 +52,16 @@ describe.runIf(sqliteAvailable)('project rules', () => {
   it('applies only what was chosen; the rest waits', async () => {
     setFile([{ host: 'a.com', action: 'allow' }, { host: 'b.com', action: 'allow', paths: ['/x'] }, { host: 'c.com', action: 'deny' }]);
     expect((await check()).pending.map((c) => c.id)).toEqual(['add:a.com:allow', 'add:b.com:path-only', 'add:b.com/x:allow', 'add:c.com:deny']);
-    expect(await decide({ 'add:a.com:allow': 'apply', 'add:b.com/x:allow': 'apply', 'add:c.com:deny': 'decline' }))
-      .toEqual({ applied: 2, declined: 1, later: 1 });
+    expect(await decide({ 'add:a.com:allow': 'apply', 'add:b.com:path-only': 'apply', 'add:b.com/x:allow': 'apply', 'add:c.com:deny': 'decline' }))
+      .toEqual({ applied: 3, declined: 1, later: 0 });
     expect(rule('a.com')).toMatchObject({ status: 'allow', source: 'project-file' });
-    expect(rule('b.com/x'.split('/')[0], '/x')).toMatchObject({ status: 'allow' });
-    expect(rule('b.com')).toMatchObject({ path_mode: 1 }); // a path rule brings its host's path mode
+    expect(rule('b.com', '/x')).toMatchObject({ status: 'allow' });
+    expect(rule('b.com')).toMatchObject({ path_mode: 1 });
     expect(rule('c.com')).toBeUndefined();
     const after = await check();
-    expect(after.pending).toEqual([]); // b.com's path mode came with its path
+    expect(after.pending).toEqual([]);
     expect(after.declined.map((c) => c.id)).toEqual(['add:c.com:deny']);
-    expect(after.applied.map((d) => d.item_key).sort()).toEqual(['a.com', 'b.com/x']);
+    expect(after.applied.map((d) => d.item_key).sort()).toEqual(['a.com', 'b.com', 'b.com/x']);
     // A declined rule can still be applied later on.
     expect(await decide({ 'add:c.com:deny': 'apply' })).toMatchObject({ applied: 1 });
     expect(rule('c.com')).toMatchObject({ status: 'deny' });
@@ -75,6 +75,79 @@ describe.runIf(sqliteAvailable)('project rules', () => {
     await decide({ 'remove:a.com:allow': 'apply' });
     expect(rule('a.com')).toBeUndefined();
     expect((await check()).pending).toEqual([]);
+  });
+
+  it('offers a rule again when the file brings it back after its removal, or the user deleted it', async () => {
+    setFile([{ host: 'a.com', action: 'allow' }]);
+    await decide({ 'add:a.com:allow': 'apply' });
+    setFile([]);
+    await decide({ 'remove:a.com:allow': 'apply' });
+    setFile([{ host: 'a.com', action: 'allow' }]);
+    expect((await check()).pending.map((c) => [c.id, c.label])).toEqual([['add:a.com:allow', 'new']]);
+    await decide({ 'add:a.com:allow': 'apply' });
+    dbMod.db.prepare(`DELETE FROM rules WHERE domain = 'a.com'`).run();
+    const f = await check();
+    expect(f.pending.map((c) => c.id)).toEqual(['add:a.com:allow']);
+    expect(f.applied).toEqual([]);
+  });
+
+  it('keeps decisions on paths with capitals', async () => {
+    setFile([{ host: 'a.com', action: 'allow', paths: ['/Repos/Org', '/repos/org'] }]);
+    await decide({ 'add:a.com:path-only': 'apply', 'add:a.com/Repos/Org:allow': 'decline' });
+    const f = await check();
+    expect(f.pending.map((c) => c.id)).toEqual(['add:a.com/repos/org:allow']);
+    expect(f.declined.map((c) => c.id)).toEqual(['add:a.com/Repos/Org:allow']);
+  });
+
+  it("applies a path only with its host's path mode, and never changes the host's rule by itself", async () => {
+    dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('a.com', ?, 'deny')`).run(C);
+    setFile([{ host: 'a.com', action: 'allow', paths: ['/x'] }]);
+    const f = await check();
+    expect(f.pending.map((c) => [c.id, c.needs, c.risky])).toEqual([
+      ['change:a.com:path-only', undefined, 'deny → allow'],
+      ['add:a.com/x:allow', 'change:a.com:path-only', undefined],
+    ]);
+    await expect(decide({ 'change:a.com:path-only': 'decline', 'add:a.com/x:allow': 'apply' }))
+      .rejects.toMatchObject({ status: 400, message: expect.stringMatching(/needs/) });
+    expect(rule('a.com')).toMatchObject({ status: 'deny', path_mode: 0 });
+  });
+
+  it("a path of a host a group manages is managed too", async () => {
+    dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status, group_id) VALUES ('a.com', ?, 'deny', 7)`).run(C);
+    setFile([{ host: 'a.com', action: 'allow', paths: ['/x'] }]);
+    const f = await check();
+    expect(f.pending).toEqual([]);
+    expect(f.managed.map((c) => c.id)).toEqual(['change:a.com:path-only', 'add:a.com/x:allow']);
+  });
+
+  it("removing a path-only host takes the file's path rules with it", async () => {
+    setFile([{ host: 'a.com', action: 'allow', paths: ['/x'] }]);
+    await decide({ 'add:a.com:path-only': 'apply', 'add:a.com/x:allow': 'apply' });
+    setFile([]);
+    await decide({ 'remove:a.com:path-only': 'apply' });
+    expect(rule('a.com')).toBeUndefined();
+    expect(rule('a.com', '/x')).toBeUndefined();
+  });
+
+  it('two files that agree can both be applied; that disagree, only one', async () => {
+    const texts: Record<string, string> = {};
+    const two = { call: async (_op: string, args: any) => ({ text: texts[args.cwd], git: null }) } as any;
+    const both = async (decisions: Record<string, string>[]) => {
+      const files = await pr.checkProjectRules(C, ['/a', '/b'], two);
+      return pr.decideProjectRules(C, files.map((f, i) => ({ folder: f.folder, hash: f.hash!, decisions: decisions[i] as any })), two);
+    };
+    texts['/a'] = texts['/b'] = JSON.stringify({ version: 1, firewall: { rules: [{ host: 'a.com', action: 'allow' }] } });
+    expect(await both([{ 'add:a.com:allow': 'apply' }, { 'add:a.com:allow': 'apply' }])).toMatchObject({ applied: 2 });
+    texts['/b'] = JSON.stringify({ version: 1, firewall: { rules: [{ host: 'z.com', action: 'deny' }] } });
+    texts['/a'] = JSON.stringify({ version: 1, firewall: { rules: [{ host: 'z.com', action: 'allow' }] } });
+    await expect(both([{ 'add:z.com:allow': 'apply' }, { 'add:z.com:deny': 'apply' }])).rejects.toMatchObject({ status: 400, code: 'conflict' });
+  });
+
+  it('says so when the agent is gone at decide time, instead of "changed"', async () => {
+    setFile([{ host: 'a.com', action: 'allow' }]);
+    const { hash } = await check();
+    const offline = { call: async () => { throw new HostPipeError('host_pipe_offline', 'agent offline'); } } as any;
+    await expect(pr.decideProjectRules(C, [{ folder: DIR, hash: hash!, decisions: {} }], offline)).rejects.toMatchObject({ status: 503, code: 'unavailable' });
   });
 
   it('changes a rule the user had', async () => {

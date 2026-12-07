@@ -86,8 +86,8 @@ export class ProjectRulesPanelComponent implements OnChanges {
         if (r.applied) this.changed.emit();
         this.check();
       },
-      // A file that changed since it was shown: show the new list.
-      error: (err) => { this.error = err.message; this.busy = false; if (err.code === 'file_changed') this.check(); },
+      // A file that changed since it was shown, or that can't be read now: show what it is now.
+      error: (err) => { this.error = err.message; this.busy = false; if (err.code === 'file_changed' || err.code === 'unavailable') this.check(); },
     });
   }
 }

@@ -47,6 +47,15 @@ describe('project rules review', () => {
     expect(toDecisions(files, choices).map((d) => d.decisions)).toEqual([{ 'add:x.com:allow': 'apply' }, {}]);
   });
 
+  it("applying a path applies its host's change too; taking Apply off the host takes it off the path", () => {
+    const f = file('/c', [change('add:a.com:path-only'), change('add:a.com/x:allow', { needs: 'add:a.com:path-only' })]);
+    review.files = [f];
+    review.set(f, f.pending[1], 'apply', true);
+    expect(toDecisions([f], choices)[0].decisions).toEqual({ 'add:a.com:path-only': 'apply', 'add:a.com/x:allow': 'apply' });
+    review.set(f, f.pending[0], 'decline', true);
+    expect(toDecisions([f], choices)[0].decisions).toEqual({ 'add:a.com:path-only': 'decline' });
+  });
+
   it('a declined rule can be applied after all', () => {
     review.set(files[0], files[0].declined[0], 'apply', false);
     expect(toDecisions(files, choices)[0].decisions).toEqual({ 'add:z.com:allow': 'apply' });

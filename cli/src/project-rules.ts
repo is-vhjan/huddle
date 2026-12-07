@@ -19,6 +19,8 @@ export interface Change {
   risky?: string;
   note?: string;
   conflict?: string;
+  /** A path only works with its host's "only listed paths" change: that change's id. */
+  needs?: string;
 }
 export interface CheckedFile {
   folder: string;
@@ -49,7 +51,7 @@ export function describeChange(c: Change): string {
   return [
     `  ${sign} ${bold(what(c))}${removed}${c.item.reason ? `  ${c.item.reason}` : ''}  ${dim(`[${label}]`)}`,
     who && `      ${dim(who)}`,
-    [c.risky && yellow(`⚠ ${c.risky}`), c.note, c.conflict && `conflicts with ${c.conflict}/huddle.json`].filter(Boolean).map((n) => `      ${n}`).join('\n'),
+    [c.risky && yellow(`⚠ ${c.risky}`), c.note, c.conflict && `conflicts with ${c.conflict}/huddle.json`, c.needs && `only together with the host's "only listed paths" change`].filter(Boolean).map((n) => `      ${n}`).join('\n'),
   ].filter(Boolean).join('\n');
 }
 
@@ -72,7 +74,7 @@ export async function chooseProjectRules(
     if (!all && opts.interactive) {
       const key = await opts.prompt(`  ${cyan('[A]')} apply all  ${cyan('[D]')} decline all  ${cyan('[L]')} all later  ${cyan('[r]')} one by one  ${cyan('[q]')} quit: `);
       if (key.toLowerCase() === 'q') throw new Error('Start cancelled.');
-      all = key === 'r' ? 'one' : KEYS[key.toLowerCase()] ?? 'later';
+      all = key.toLowerCase() === 'r' ? 'one' : KEYS[key.toLowerCase()] ?? 'later';
     }
     const decisions: Record<string, Choice> = {};
     for (const c of f.pending) {
@@ -82,6 +84,8 @@ export async function chooseProjectRules(
       if (choice === 'apply') applied.add(c.item.key);
       if (choice) decisions[c.id] = choice;
     }
+    // A path without its host's path mode isn't applied: it waits with the host.
+    for (const c of f.pending) if (c.needs && decisions[c.id] === 'apply' && decisions[c.needs] !== 'apply') decisions[c.id] = 'later';
     out.push({ folder: f.folder, hash: f.hash!, decisions });
   }
   return out;

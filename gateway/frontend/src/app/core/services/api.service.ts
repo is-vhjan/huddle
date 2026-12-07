@@ -165,6 +165,8 @@ export interface ProjectRuleChange {
   note?: string;
   conflict?: string;
   managedBy?: string;
+  /** A path change only goes with its host's "only listed paths" change: that change's id. */
+  needs?: string;
 }
 export interface ProjectRulesFile {
   folder: string;

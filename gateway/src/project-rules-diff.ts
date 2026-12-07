@@ -55,6 +55,8 @@ export interface Change {
   /** Folder of another huddle.json that wants this rule differently. */
   conflict?: string;
   managedBy?: string;
+  /** A path works only with its host in path mode: the id of the host's change that must be applied with it. */
+  needs?: string;
 }
 
 export interface FileInput { folder: string; items: ProjectItem[]; git: GitInfo | null }
@@ -80,7 +82,7 @@ function risk(kind: ChangeKind, item: ProjectItem, current?: string): string | u
   const flags = [
     item.action === 'allow' && item.host.startsWith('*.') && item.path === null && !item.pathOnly && 'wildcard host',
     item.noIntercept && 'TLS inspection off',
-    current === 'deny' && item.action === 'allow' && !item.pathOnly && 'deny → allow',
+    current === 'deny' && item.action === 'allow' && 'deny → allow',
   ].filter(Boolean);
   return flags.length ? flags.join(', ') : undefined;
 }
@@ -93,9 +95,12 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
 
   return files.map((f, fi) => {
     const out: FileDiff = { folder: f.folder, pending: [], declined: [], managed: [], applied: [] };
-    const mine = new Map(decisions.filter((d) => d.folder === f.folder).map((d) => [d.item_key.toLowerCase(), d]));
+    // Keys keep the path's case (only the host is lowercased), like the items' keys.
+    const mine = new Map(decisions.filter((d) => d.folder === f.folder).map((d) => [d.item_key, d]));
     const otherFile = (key: string, test: (fp: string) => boolean) =>
       files.find((_, oi) => oi !== fi && wanted[oi].has(key) && test(wanted[oi].get(key)!))?.folder;
+    // Per host whose own item is offered: its change id, or who manages it. The parser puts a host before its paths.
+    const hosts = new Map<string, { id?: string; managedBy?: string }>();
 
     for (const item of f.items) {
       const fp = fingerprint(item);
@@ -104,8 +109,10 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
       const current = live && rowFingerprint(live);
       if (current === fp) continue; // the container already has it
       const kind: ChangeKind = live ? 'change' : 'add';
-      const d = mine.get(item.key);
+      // Only a decision on this rule counts; one on its removal doesn't.
+      const d = mine.get(item.key)?.kind === 'remove' ? undefined : mine.get(item.key);
       const g = global.get(item.key);
+      const host = item.path === null ? undefined : hosts.get(item.host);
       const change: Change = {
         id: `${kind}:${item.key}:${fp}`,
         kind,
@@ -120,14 +127,16 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
           : g && g.status !== 'requested' && !item.pathOnly && g.status !== item.action
             ? `your global rule ${g.status === 'deny' ? 'blocks' : 'allows'} this host` : undefined,
         conflict: otherFile(item.key, (ofp) => ofp !== fp),
+        ...(host?.id ? { needs: host.id } : {}),
       };
-      if (live && (live.group_id !== null || live.source === 'startup-folder')) {
-        out.managed.push({ ...change, managedBy: live.group_id !== null ? `group ${live.group_name}` : 'the team rules folder' });
-      } else if (d && d.fingerprint === fp && d.state !== 'later') {
-        if (d.state === 'declined') out.declined.push(change);
-      } else {
-        out.pending.push(change);
-      }
+      const managedBy = host?.managedBy
+        ?? (live && (live.group_id !== null || live.source === 'startup-folder')
+          ? (live.group_id !== null ? `group ${live.group_name}` : 'the team rules folder') : undefined);
+      if (item.path === null) hosts.set(item.host, managedBy ? { managedBy } : { id: change.id });
+      // Only a Decline hides a rule; an earlier Apply doesn't (the container no longer has it as applied).
+      if (managedBy) out.managed.push({ ...change, managedBy });
+      else if (d?.state === 'declined' && d.fingerprint === fp) out.declined.push(change);
+      else out.pending.push(change);
     }
 
     // Removals: only what the user applied from this file, still exactly as applied.
@@ -148,7 +157,9 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
         risky: risk('remove', d.entry),
       });
     }
-    out.applied = [...mine.values()].filter((d) => d.state === 'applied' && d.kind !== 'remove');
+    // Applied, and the container still has it that way.
+    out.applied = [...mine.values()].filter((d) => d.state === 'applied' && d.kind !== 'remove'
+      && own.has(d.item_key) && rowFingerprint(own.get(d.item_key)!) === d.fingerprint);
     return out;
   });
 }

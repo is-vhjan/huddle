@@ -154,7 +154,7 @@ export function initDb(): void {
     CREATE TABLE IF NOT EXISTS project_rule_decisions (
       container_name TEXT NOT NULL,
       folder TEXT NOT NULL COLLATE NOCASE,
-      item_key TEXT NOT NULL COLLATE NOCASE,
+      item_key TEXT NOT NULL,      -- host (lowercase) + path, which keeps its case
       fingerprint TEXT NOT NULL,
       kind TEXT NOT NULL,          -- add | change | remove
       state TEXT NOT NULL,         -- applied | declined | later

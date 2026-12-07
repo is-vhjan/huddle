@@ -98,6 +98,11 @@ function applyChange(container: string, c: Change): void {
   const where = `domain = ? COLLATE NOCASE AND container_id = ? AND COALESCE(path_pattern, '') = ?`;
   if (c.kind === 'remove') {
     db.prepare(`DELETE FROM rules WHERE ${where}`).run(host, container, path ?? '');
+    // Without its path-mode host, a path rule does nothing: the file's own path rules for the host go too.
+    if (pathOnly) {
+      db.prepare(`DELETE FROM rules WHERE domain = ? COLLATE NOCASE AND container_id = ? AND path_pattern IS NOT NULL AND source = ?`)
+        .run(host, container, PROJECT_RULE_SOURCE);
+    }
     return;
   }
   if (!pathOnly) {
@@ -146,6 +151,9 @@ export async function decideProjectRules(container: unknown, files: unknown, pip
   const input = checkList<DecideFile>(files, 'files').map((f) => ({ ...f, folder: checkFolder(f?.folder) }));
   const read = await Promise.all(input.map((f) => readFile(pipe, f.folder)));
   read.forEach((f, i) => {
+    if (f.status === 'unavailable') {
+      throw new ProjectRulesError(503, 'unavailable', `Couldn't read huddle.json in ${f.folder} to apply your choices: ${f.error}`);
+    }
     if (f.status !== 'ok' || f.hash !== input[i].hash) {
       throw new ProjectRulesError(409, 'file_changed', `huddle.json in ${f.folder} changed since it was checked; check it again`);
     }
@@ -159,14 +167,20 @@ export async function decideProjectRules(container: unknown, files: unknown, pip
       ...d.declined.filter((c) => picked[c.id]).map((c) => ({ folder: d.folder, c, choice: picked[c.id] })),
     ];
   });
+  // Two files may agree on a rule; applying both versions of a rule they disagree on is refused.
   const applying = new Map<string, string>();
+  const applied = new Set(chosen.filter((x) => x.choice === 'apply').map((x) => `${x.folder}\n${x.c.id}`));
   for (const { folder, c, choice } of chosen) {
     if (!CHOICES.has(choice)) throw new ProjectRulesError(400, 'invalid_request', `unknown choice "${String(choice)}"`);
     if (choice !== 'apply') continue;
-    if (applying.has(c.item.key) && applying.get(c.item.key) !== folder) {
+    const fp = fingerprint(c.item);
+    if ((applying.get(c.item.key) ?? fp) !== fp) {
       throw new ProjectRulesError(400, 'conflict', `${c.item.key}: two huddle.json files want this differently; apply only one`);
     }
-    applying.set(c.item.key, folder);
+    applying.set(c.item.key, fp);
+    if (c.needs && !applied.has(`${folder}\n${c.needs}`)) {
+      throw new ProjectRulesError(400, 'invalid_request', `${c.item.key} needs ${c.item.host}'s "only listed paths" change applied too`);
+    }
   }
 
   db.transaction(() => {

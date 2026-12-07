@@ -345,8 +345,9 @@ export class StartContainerModalComponent {
       next: () => { this.remember(); this.loading = false; this.modalService.closeStart(); this.state.loadAll(); },
       error: (err) => {
         this.error = err.message; this.status = ''; this.loading = false;
-        // huddle.json changed after it was shown: show the new list instead.
-        if (err.code === 'file_changed') { this.rulesKey = ''; this.scheduleRulesCheck(); }
+        // huddle.json changed after it was shown, or the agent can't read it now: show what it is now
+        // (an unreadable file is left out, so the next Start goes ahead without it).
+        if (err.code === 'file_changed' || err.code === 'unavailable') { this.rulesKey = ''; this.scheduleRulesCheck(); }
       },
     });
   }
