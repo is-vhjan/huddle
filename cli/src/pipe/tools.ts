@@ -110,11 +110,12 @@ export function execTool(
   timeoutMs: number,
   maxBytes: number = MAX_OUTPUT_BYTES,
   cwd?: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<ToolRunResult> {
   return new Promise((resolve, reject) => {
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
-      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, ...(cwd ? { cwd } : {}) });
+      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, ...(cwd ? { cwd } : {}), ...(env ? { env: { ...process.env, ...env } } : {}) });
     } catch (err) {
       reject(err);
       return;

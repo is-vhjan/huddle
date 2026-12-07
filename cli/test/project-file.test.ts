@@ -61,6 +61,40 @@ describe('project.file', () => {
     } finally { t.done(); }
   });
 
+  it('ignores line endings, so a Windows checkout of an LF file is not "not committed"', async () => {
+    const t = tmp();
+    try {
+      git(t.proj, 'init', '-q');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\nb\n');
+      git(t.proj, 'add', 'huddle.json');
+      git(t.proj, 'commit', '-q', '-m', 'first');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\r\nx\r\nb\r\n');
+      const r = await projectFile({ cwd: t.proj }, t.home);
+      const sha = r.git!.last!.sha;
+      expect(r.git!.lines).toEqual([sha, null, sha]);
+    } finally { t.done(); }
+  });
+
+  // A devcontainer can write into a folder that wasn't a repo (it's mounted as is), so
+  // it can plant a .git/config there: git on the host must not run anything from it.
+  it('runs nothing from the repo config: no filters, textconv or fsmonitor', async () => {
+    const t = tmp();
+    try {
+      git(t.proj, 'init', '-q');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\n');
+      git(t.proj, 'add', 'huddle.json');
+      git(t.proj, 'commit', '-q', '-m', 'first');
+      fs.writeFileSync(path.join(t.proj, '.gitattributes'), 'huddle.json filter=evil diff=evil\n');
+      git(t.proj, 'config', 'filter.evil.clean', 'touch pwned-clean; cat');
+      git(t.proj, 'config', 'diff.evil.textconv', 'touch pwned-textconv; cat');
+      git(t.proj, 'config', 'core.fsmonitor', 'touch pwned-fsmonitor');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\nb\n');
+      const r = await projectFile({ cwd: t.proj }, t.home);
+      expect(fs.readdirSync(t.proj).filter((f) => f.startsWith('pwned'))).toEqual([]);
+      expect(r.git!.lines).toEqual([r.git!.last!.sha, null]);
+    } finally { t.done(); }
+  });
+
   it('parses porcelain blame', () => {
     const sha = 'a'.repeat(40);
     const zero = '0'.repeat(40);
@@ -72,6 +106,7 @@ describe('project.file', () => {
     expect(parseBlame(out)).toEqual({
       lines: [sha, null, sha],
       commits: { [sha]: { sha, author: 'An', time: 100, summary: 'first' } },
+      text: ['x', 'y', 'z'],
     });
   });
 });
