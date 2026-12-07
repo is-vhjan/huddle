@@ -167,6 +167,8 @@ export interface ProjectRuleChange {
   managedBy?: string;
   /** A path change only goes with its host's "only listed paths" change: that change's id. */
   needs?: string;
+  /** A rule of the container that didn't come from huddle.json. */
+  notFromFile?: boolean;
 }
 export interface ProjectRulesFile {
   folder: string;

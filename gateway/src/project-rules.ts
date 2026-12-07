@@ -11,9 +11,9 @@ import { ensurePathModeMarker } from './rules';
 import { hostPipe, HostPipe, HostPipeError } from './host-pipe';
 import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
 import { fingerprint, parseProjectFile, ProjectFileError, type ProjectItem } from './project-file';
-import { diffProjectRules, type Change, type Decision, type FileDiff, type GitInfo, type RuleRow } from './project-rules-diff';
+import { diffProjectRules, PROJECT_RULE_SOURCE, type Change, type Decision, type FileDiff, type GitInfo, type RuleRow } from './project-rules-diff';
 
-export const PROJECT_RULE_SOURCE = 'project-file';
+export { PROJECT_RULE_SOURCE };
 type Pipe = Pick<HostPipe, 'call'>;
 export type Choice = 'apply' | 'decline' | 'later';
 export interface DecideFile { folder: string; hash: string; decisions?: Record<string, Choice> }
@@ -89,7 +89,9 @@ function loadDecisions(container: string): Decision[] {
 
 function diff(container: string, files: ReadFile[]): FileDiff[] {
   const ok = files.filter((f) => f.status === 'ok').map((f) => ({ folder: f.folder, items: f.items!, git: f.git ?? null }));
-  return diffProjectRules(container, ok, loadRows(container), loadDecisions(container));
+  // A file that couldn't be read may have any rule: then nothing is offered for removal.
+  const complete = files.every((f) => f.status === 'ok' || f.status === 'none');
+  return diffProjectRules(container, ok, loadRows(container), loadDecisions(container), complete);
 }
 
 /** Puts one change into the container's rules, as an ordinary per-container rule. */

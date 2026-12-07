@@ -21,6 +21,8 @@ export interface Change {
   conflict?: string;
   /** A path only works with its host's "only listed paths" change: that change's id. */
   needs?: string;
+  /** A rule of the container that didn't come from huddle.json. */
+  notFromFile?: boolean;
 }
 export interface CheckedFile {
   folder: string;
@@ -47,7 +49,7 @@ export function describeChange(c: Change): string {
   const label = c.label === 'waiting' ? `waiting since ${formatTime(c.since ?? 0)}` : c.label === 'declined-earlier' ? 'you declined an earlier version' : 'new';
   const who = !c.commit ? '' : c.commit.sha === null ? 'not committed yet'
     : `${c.commit.author} · ${c.commit.sha.slice(0, 7)} · ${c.commit.summary} · ${formatTime(c.commit.time)}`;
-  const removed = c.kind === 'remove' ? ' (removed from the file)' : '';
+  const removed = c.kind !== 'remove' ? '' : c.notFromFile ? ` ${cyan('[not from huddle.json]')}` : ' (removed from huddle.json)';
   return [
     `  ${sign} ${bold(what(c))}${removed}${c.item.reason ? `  ${c.item.reason}` : ''}  ${dim(`[${label}]`)}`,
     who && `      ${dim(who)}`,

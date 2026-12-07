@@ -40,12 +40,15 @@ in the firewall lists. Other containers and global rules are never touched.
 
 ## What the user sees
 
-Huddle compares the file with what the container has **right now**, one item per host and per path:
+Huddle compares the file with **all** of the container's own rules **right now**, both ways, one item per host and
+per path. Anything that isn't exactly the same is shown, however it came to differ:
 
 - **`+` add**: in the file, and the container has no rule for it (or only a pending request).
 - **`~` change**: the container has the rule with other settings, e.g. `deny → allow`.
-- **`−` remove**: the user applied it from the file before, it's gone from the file now, and the container still
-  has it exactly as applied. A rule the user changed since, or their own rules, never show up here.
+- **`−` remove**: the container has a rule the file doesn't. One that came from the file says *removed from
+  huddle.json*; any other (added by hand, or by Huddle) is tagged **not from huddle.json**, so the user can remove
+  it to match the shared file or keep it. Pending requests aren't rules and aren't offered. While a mounted
+  folder's file can't be read, nothing is offered for removal (that file may have it).
 
 A path change needs its host in path mode, so it can only be applied together with the host's *only listed paths*
 change; removing that host also removes the file's path rules for it. Each change shows the `reason`, and who changed it in git: `author · commit · message · when`, or **not committed
@@ -57,12 +60,12 @@ The user picks per change:
 
 | | Asked again? |
 |---|---|
-| **Apply** | No, while the container has the rule as applied. If it loses it (deleted by hand), it is offered again. |
-| **Decline** | Only when that rule changes in the file. Listed under *Declined*, where it can still be applied. |
+| **Apply** | No, while the container matches the file. Whenever it differs again, it is shown again. |
+| **Decline** | Only when that rule changes (in the file, or for a removal, in the container). Listed under *Declined*, where it can still be applied. |
 | **Later** (anything left untouched) | Yes: at every start and on the container page, without blocking anything. |
 
-Nothing is pre-selected. Only a Decline hides a rule. Declining a removal keeps the rule as the user's own; a
-rule the file brings back after a removal is offered again as new.
+Nothing is pre-selected. Only a Decline of that exact rule hides it; an earlier Apply never does. Declining a
+removal keeps the rule.
 
 ## Where
 

@@ -51,14 +51,31 @@ describe('diffProjectRules', () => {
     expect([c.label, c.since]).toEqual(['waiting', 100]);
   });
 
-  it('offers a removal only for an applied rule the container still has as applied', () => {
-    const applied = decision('old.com', 'allow', 'applied');
-    expect(summary(diff([], [row('old.com', 'allow')], [applied]).pending)).toEqual(['remove old.com new']);
-    expect(diff([], [row('old.com', 'deny')], [applied]).pending).toEqual([]); // the user changed it: theirs
-    expect(diff([], [], [applied]).pending).toEqual([]);
-    expect(diff([], [row('mine.com', 'allow')]).pending).toEqual([]); // never the user's own rules
-    expect(summary(diff([], [row('old.com', 'allow')], [{ ...applied, kind: 'remove', state: 'later' }]).pending))
-      .toEqual(['remove old.com waiting']);
+  it('offers removing every rule of the container the file does not have, tagging the ones not from it', () => {
+    const rows = [row('old.com', 'allow', { source: 'project-file' }), row('mine.com', 'deny'), row('asked.com', 'requested'), row('a.com', 'allow')];
+    const d = diff(items([{ host: 'a.com', action: 'allow' }]), rows);
+    expect(d.pending.map((c) => [c.id, c.notFromFile, c.risky])).toEqual([
+      ['remove:old.com:allow', undefined, undefined],
+      ['remove:mine.com:deny', true, 'removes a block'],
+    ]);
+    // Changed by the user since: still not in the file, so still offered, as it is now.
+    expect(summary(diff([], [row('old.com', 'deny', { source: 'project-file' })]).pending)).toEqual(['remove old.com new']);
+  });
+
+  it('a removal remembers Later and Decline of that very rule, like any change', () => {
+    const rows = [row('mine.com', 'allow')];
+    const later = decision('mine.com', 'allow', 'later', { kind: 'remove' });
+    expect(summary(diff([], rows, [later]).pending)).toEqual(['remove mine.com waiting']);
+    const declined = decision('mine.com', 'allow', 'declined', { kind: 'remove' });
+    expect(diff([], rows, [declined]).declined.map((c) => c.id)).toEqual(['remove:mine.com:allow']);
+    // The user changed the rule since they declined removing it: asked again.
+    expect(summary(diff([], [row('mine.com', 'deny')], [declined]).pending)).toEqual(['remove mine.com declined-earlier']);
+  });
+
+  it('offers no removals while a file could not be read, and none of a group or the team folder', () => {
+    expect(diffProjectRules(C, [{ folder: '/p', items: [], git: null }], [row('mine.com', 'allow')], [], false)[0].pending).toEqual([]);
+    const d = diff([], [row('g.com', 'allow', { group_id: 1, group_name: 'G' })]);
+    expect([d.pending, d.managed.map((c) => [c.id, c.managedBy])]).toEqual([[], [['remove:g.com:allow', 'group G']]]);
   });
 
   it('only a Decline hides a rule: an applied removal or an applied rule the container lost comes back', () => {

@@ -447,8 +447,9 @@ selection) restores loose rules.
 
 A project can keep the rules it needs in a `huddle.json` in its root, shared through git
 ([example](examples/huddle.json)). Huddle never applies it silently. When you start a devcontainer, or click
-**Check now** on its page after a `git pull`, Huddle lists what the file would change against what the container
-has. Each change comes with its reason and who changed it in which commit. You choose **Apply**, **Decline** or
+**Check now** on its page after a `git pull`, Huddle lists every difference between the file and the container's
+rules, both ways: rules the container lacks or has differently, and rules it has that the file doesn't (tagged
+*not from huddle.json* when they never came from it). Each change comes with its reason and who changed it in which commit. You choose **Apply**, **Decline** or
 **Later** per rule; a declined rule only comes back when it changes in the file. `huddle start` asks the same in
 the terminal, and `huddle project-rules [container]` reviews a running container again. See
 [docs/project-file.md](docs/project-file.md).

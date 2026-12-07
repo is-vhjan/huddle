@@ -5,6 +5,8 @@
 import { fingerprint, type ProjectItem } from './project-file';
 
 export type ChangeKind = 'add' | 'change' | 'remove';
+/** The rules source of a rule applied from a project file. */
+export const PROJECT_RULE_SOURCE = 'project-file';
 export type DecisionState = 'applied' | 'declined' | 'later';
 
 /** The rows of `rules` the diff reads: the container's own and the global ones. */
@@ -55,6 +57,8 @@ export interface Change {
   /** Folder of another huddle.json that wants this rule differently. */
   conflict?: string;
   managedBy?: string;
+  /** A rule of the container that didn't come from huddle.json (the user's own, or a group's). */
+  notFromFile?: boolean;
   /** A path works only with its host in path mode: the id of the host's change that must be applied with it. */
   needs?: string;
 }
@@ -87,30 +91,49 @@ function risk(kind: ChangeKind, item: ProjectItem, current?: string): string | u
   return flags.length ? flags.join(', ') : undefined;
 }
 
-export function diffProjectRules(container: string, files: FileInput[], rows: RuleRow[], decisions: Decision[]): FileDiff[] {
+/** Who manages a row, when it isn't the user's: a firewall group or the team rules folder. */
+const managerOf = (r: RuleRow | undefined) =>
+  !r ? undefined : r.group_id !== null ? `group ${r.group_name}` : r.source === 'startup-folder' ? 'the team rules folder' : undefined;
+
+/** Pending, declined or managed, by what the user decided on this rule before. Only a Decline of this very version hides it. */
+function place(out: FileDiff, change: Change, fp: string, decision: Decision | undefined, managedBy: string | undefined): void {
+  // A decision on a rule's removal says nothing about adding it, and the other way round.
+  const d = decision && (decision.kind === 'remove') === (change.kind === 'remove') ? decision : undefined;
+  const same = d?.fingerprint === fp;
+  change.label = d?.state === 'later' && same ? 'waiting' : d?.state === 'declined' ? 'declined-earlier' : 'new';
+  if (d?.state === 'later' && same) change.since = d.decided_at;
+  if (d?.state === 'declined' && !same) change.declinedCommit = d.commit;
+  if (managedBy) out.managed.push({ ...change, managedBy });
+  else if (d?.state === 'declined' && same) out.declined.push(change);
+  else out.pending.push(change);
+}
+
+/**
+ * Everything in which the container's own rules and the files differ: a rule of
+ * a file the container doesn't have exactly (add/change), and a rule of the
+ * container that no file has (remove), whether it came from a file or not.
+ * `complete` is false when a file couldn't be read: then nothing is offered for
+ * removal, since that file may have it.
+ */
+export function diffProjectRules(container: string, files: FileInput[], rows: RuleRow[], decisions: Decision[], complete = true): FileDiff[] {
   const own = new Map(rows.filter((r) => r.container_id === container).map((r) => [keyOf(r.domain, r.path_pattern), r]));
   const global = new Map(rows.filter((r) => r.container_id === null).map((r) => [keyOf(r.domain, r.path_pattern), r]));
   // Every file's fingerprint per key, to spot two files that disagree.
   const wanted = files.map((f) => new Map(f.items.map((i) => [i.key, fingerprint(i)])));
+  // Keys keep the path's case (only the host is lowercased), like the items' keys.
+  const decided = (folder: string, key: string) => decisions.find((d) => d.folder === folder && d.item_key === key);
+  const out: FileDiff[] = files.map((f) => ({ folder: f.folder, pending: [], declined: [], managed: [], applied: [] }));
 
-  return files.map((f, fi) => {
-    const out: FileDiff = { folder: f.folder, pending: [], declined: [], managed: [], applied: [] };
-    // Keys keep the path's case (only the host is lowercased), like the items' keys.
-    const mine = new Map(decisions.filter((d) => d.folder === f.folder).map((d) => [d.item_key, d]));
-    const otherFile = (key: string, test: (fp: string) => boolean) =>
-      files.find((_, oi) => oi !== fi && wanted[oi].has(key) && test(wanted[oi].get(key)!))?.folder;
+  files.forEach((f, fi) => {
     // Per host whose own item is offered: its change id, or who manages it. The parser puts a host before its paths.
     const hosts = new Map<string, { id?: string; managedBy?: string }>();
-
     for (const item of f.items) {
       const fp = fingerprint(item);
       const row = own.get(item.key);
       const live = row && row.status !== 'requested' ? row : undefined;
       const current = live && rowFingerprint(live);
-      if (current === fp) continue; // the container already has it
+      if (current === fp) continue; // the container has it exactly
       const kind: ChangeKind = live ? 'change' : 'add';
-      // Only a decision on this rule counts; one on its removal doesn't.
-      const d = mine.get(item.key)?.kind === 'remove' ? undefined : mine.get(item.key);
       const g = global.get(item.key);
       const host = item.path === null ? undefined : hosts.get(item.host);
       const change: Change = {
@@ -119,47 +142,42 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
         item,
         current,
         commit: commitOf(item.lines, f.git),
-        label: d?.state === 'later' && d.fingerprint === fp ? 'waiting' : d?.state === 'declined' ? 'declined-earlier' : 'new',
-        ...(d?.state === 'later' && d.fingerprint === fp ? { since: d.decided_at } : {}),
-        ...(d?.state === 'declined' && d.fingerprint !== fp ? { declinedCommit: d.commit } : {}),
+        label: 'new',
         risky: risk(kind, item, current),
         note: row?.status === 'requested' ? 'resolves a pending request'
           : g && g.status !== 'requested' && !item.pathOnly && g.status !== item.action
             ? `your global rule ${g.status === 'deny' ? 'blocks' : 'allows'} this host` : undefined,
-        conflict: otherFile(item.key, (ofp) => ofp !== fp),
+        conflict: files.find((_, oi) => oi !== fi && wanted[oi].has(item.key) && wanted[oi].get(item.key) !== fp)?.folder,
         ...(host?.id ? { needs: host.id } : {}),
       };
-      const managedBy = host?.managedBy
-        ?? (live && (live.group_id !== null || live.source === 'startup-folder')
-          ? (live.group_id !== null ? `group ${live.group_name}` : 'the team rules folder') : undefined);
+      const managedBy = host?.managedBy ?? managerOf(live);
       if (item.path === null) hosts.set(item.host, managedBy ? { managedBy } : { id: change.id });
-      // Only a Decline hides a rule; an earlier Apply doesn't (the container no longer has it as applied).
-      if (managedBy) out.managed.push({ ...change, managedBy });
-      else if (d?.state === 'declined' && d.fingerprint === fp) out.declined.push(change);
-      else out.pending.push(change);
-    }
-
-    // Removals: only what the user applied from this file, still exactly as applied.
-    const inFile = new Set(f.items.map((i) => i.key));
-    for (const d of mine.values()) {
-      const waiting = d.kind === 'remove' && d.state === 'later';
-      if (inFile.has(d.item_key) || !(waiting || (d.state === 'applied' && d.kind !== 'remove'))) continue;
-      const row = own.get(d.item_key);
-      if (!row || rowFingerprint(row) !== d.fingerprint || otherFile(d.item_key, (ofp) => ofp === d.fingerprint)) continue;
-      out.pending.push({
-        id: `remove:${d.item_key}:${d.fingerprint}`,
-        kind: 'remove',
-        item: d.entry,
-        current: d.fingerprint,
-        commit: f.git?.last ?? undefined,
-        label: waiting ? 'waiting' : 'new',
-        ...(waiting ? { since: d.decided_at } : {}),
-        risky: risk('remove', d.entry),
-      });
+      place(out[fi], change, fp, decided(f.folder, item.key), managedBy);
     }
     // Applied, and the container still has it that way.
-    out.applied = [...mine.values()].filter((d) => d.state === 'applied' && d.kind !== 'remove'
+    out[fi].applied = decisions.filter((d) => d.folder === f.folder && d.state === 'applied' && d.kind !== 'remove'
       && own.has(d.item_key) && rowFingerprint(own.get(d.item_key)!) === d.fingerprint);
-    return out;
   });
+
+  // Removals: every rule of the container that no file has. Shown with the file it was
+  // decided on before, else the first one.
+  if (!complete || !files.length) return out;
+  for (const [key, row] of own) {
+    if (row.status === 'requested' || wanted.some((w) => w.has(key))) continue;
+    const fi = Math.max(0, files.findIndex((f) => decided(f.folder, key)));
+    const fp = rowFingerprint(row);
+    const fromFile = row.source === PROJECT_RULE_SOURCE;
+    const item: ProjectItem = {
+      key, host: row.domain.toLowerCase(), path: row.path_pattern, action: row.status as 'allow' | 'deny',
+      noIntercept: !!row.no_intercept, pathOnly: row.path_mode === 1 && row.path_pattern === null, lines: [],
+    };
+    place(out[fi], {
+      id: `remove:${key}:${fp}`, kind: 'remove', item, current: fp, label: 'new',
+      // Who dropped it from the file: its last commit. A rule that never came from a file has none.
+      commit: fromFile ? files[fi].git?.last ?? undefined : undefined,
+      risky: risk('remove', item),
+      ...(fromFile ? {} : { notFromFile: true }),
+    }, fp, decided(files[fi].folder, key), managerOf(row));
+  }
+  return out;
 }

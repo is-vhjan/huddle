@@ -14,6 +14,8 @@ describe('describeChange', () => {
       commit: { sha: 'abcdef1234', author: 'Pieter', time: 0, summary: 'open npm' } });
     expect(describeChange(c)).toMatch(/~ a\.com +deny → allow.*npm[\s\S]*Pieter · abcdef1 · open npm[\s\S]*deny → allow/);
     expect(describeChange(change('add:b.com:deny', { commit: { sha: null } }))).toMatch(/\+ deny b\.com[\s\S]*not committed yet/);
+    expect(describeChange(change('remove:c.com:allow', { notFromFile: true }))).toMatch(/− allow c\.com.*\[not from huddle\.json\]/);
+    expect(describeChange(change('remove:d.com:allow'))).toMatch(/− allow d\.com \(removed from huddle\.json\)/);
   });
 });
 

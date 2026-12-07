@@ -84,7 +84,7 @@ const rel = new RelTimePipe();
       <div class="pr-row">
         <span class="pr-sign pr-sign--{{ c.kind }}">{{ c.kind === 'add' ? '+' : c.kind === 'change' ? '~' : '−' }}</span>
         <div class="pr-main">
-          <div><strong>{{ what(c) }}</strong>@if (c.kind === 'remove') { <span class="pr-muted"> (removed from the file)</span> }
+          <div><strong>{{ what(c) }}</strong>@if (c.kind === 'remove') { @if (c.notFromFile) { <span class="pr-tag" title="Not in huddle.json: your own rule, or one Huddle added. Remove it to match the shared file, or keep it.">not from huddle.json</span> } @else { <span class="pr-muted"> (removed from huddle.json)</span> } }
             @if (c.item.reason) { <span class="pr-muted"> — {{ c.item.reason }}</span> }</div>
           <div class="pr-muted">{{ who(c.commit) }}{{ c.commit ? ' · ' : '' }}{{ label(c) }}</div>
           @if (c.risky) { <div class="pr-warn">⚠ {{ c.risky }}</div> }
@@ -115,6 +115,7 @@ const rel = new RelTimePipe();
     .pr-sign--remove { color: var(--danger); }
     .pr-muted { color: var(--text-muted); font-size: 12px; }
     .pr-warn { color: var(--warning); font-size: 12px; }
+    .pr-tag { margin-left: .4rem; padding: 0 .35rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 11px; color: var(--text-muted); }
     .pr-note { font-size: 12px; margin: .25rem 0; }
     .pr-note--warn { color: var(--warning); }
     .pr-note--bad { color: var(--danger); }
