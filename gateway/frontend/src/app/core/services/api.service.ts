@@ -177,6 +177,8 @@ export interface ProjectRulesFile {
   hash?: string;
   skipped?: string[];
   lastCommit?: ProjectRuleCommit | null;
+  /** The file has edits after its last commit. */
+  uncommitted?: boolean;
   pending: ProjectRuleChange[];
   declined: ProjectRuleChange[];
   managed: ProjectRuleChange[];

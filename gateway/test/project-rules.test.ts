@@ -195,6 +195,39 @@ describe.runIf(sqliteAvailable)('project rules', () => {
     expect((await pr.checkProjectRules(C, [DIR], offline))[0]).toMatchObject({ status: 'unavailable', error: expect.stringMatching(/update/) });
   });
 
+  it('shows a file that is too large or not a regular file as an error in the file, and offers no removals for it', async () => {
+    dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status, source) VALUES ('old.com', ?, 'allow', 'project-file')`).run(C);
+    const tooLarge = { call: async () => { throw new HostPipeError('bad_file', 'huddle.json is larger than 65536 bytes'); } } as any;
+    expect((await pr.checkProjectRules(C, [DIR], tooLarge))[0]).toMatchObject({ status: 'invalid', error: expect.stringMatching(/larger than/), pending: [] });
+  });
+
+  it('says when the file has edits after its last commit', async () => {
+    setFile([]);
+    const last = { sha: 'a'.repeat(40), author: 'Alice', time: 1, summary: 'rules' };
+    const withGit = (git: unknown) => ({ call: async () => ({ text, git }) }) as any;
+    expect((await pr.checkProjectRules(C, [DIR], withGit({ lines: [], commits: {}, last, dirty: true })))[0]).toMatchObject({ lastCommit: last, uncommitted: true });
+    expect((await pr.checkProjectRules(C, [DIR], withGit({ lines: [], commits: {}, last, dirty: false })))[0]).toMatchObject({ uncommitted: false });
+    expect((await check()).uncommitted).toBe(false); // no git
+  });
+
+  it('puts the rules and decisions back as they were when a start fails', async () => {
+    dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('mine.com', ?, 'deny')`).run(C);
+    setFile([{ host: 'a.com', action: 'allow' }, { host: 'b.com', action: 'allow', paths: ['/x'] }]);
+    await decide({}); // both Later
+    const state = () => [
+      dbMod.db.prepare(`SELECT * FROM rules WHERE container_id = ? ORDER BY id`).all(C),
+      dbMod.db.prepare(`SELECT * FROM project_rule_decisions WHERE container_name = ? ORDER BY item_key`).all(C),
+    ];
+    const before = state();
+    const undo = pr.snapshotProjectRules(C);
+    await decide({ 'add:a.com:allow': 'apply', 'add:b.com:path-only': 'apply', 'add:b.com/x:allow': 'apply', 'remove:mine.com:deny': 'apply' });
+    expect(rule('a.com')).toBeDefined();
+    expect(rule('mine.com')).toBeUndefined();
+    undo();
+    expect(state()).toEqual(before);
+    expect((dbMod.db.prepare(`SELECT action FROM audit_log ORDER BY id DESC LIMIT 1`).get() as { action: string }).action).toBe('project-rules:rollback');
+  });
+
   it('validates input over HTTP', async () => {
     const app = Fastify();
     pr.registerProjectRulesRoutes(app, pipe);

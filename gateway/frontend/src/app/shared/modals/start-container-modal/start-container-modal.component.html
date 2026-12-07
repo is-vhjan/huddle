@@ -2,7 +2,7 @@
   <!-- Closes on mousedown, not click: releasing a text selection that started
        inside the box must not count as "clicked outside". -->
   <div class="modal" (mousedown)="close()">
-    <div class="modal-box" (mousedown)="$event.stopPropagation()">
+    <div class="modal-box modal-box--scroll" (mousedown)="$event.stopPropagation()">
       <div class="modal-header">
         <h2>Start devcontainer</h2>
         <button class="modal-close" (click)="close()">✕</button>
@@ -121,9 +121,14 @@
                                    (cancel)="folderPickerOpen = false" />
         }
 
-        @if (error) { <p class="form-error">{{ error }}</p> }
-        @if (status) { <p class="form-status">{{ status }}</p> }
       </div>
+      <!-- Outside the scrolling body, so an error after Start is seen however far it is scrolled. -->
+      @if (error || status) {
+        <div class="modal-msg">
+          @if (error) { <p class="form-error">{{ error }}</p> }
+          @if (status) { <p class="form-status">{{ status }}</p> }
+        </div>
+      }
       <div class="modal-footer">
         <button class="btn btn-primary" [disabled]="loading" (click)="confirm()">{{ startLabel() }}</button>
         <button class="btn btn-ghost" (click)="close()">Cancel</button>

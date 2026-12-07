@@ -22,6 +22,7 @@ const HOME_DIR = process.env.HUDDLE_HOME_DIR || '/huddle-home';
 
 export type HostPipeErrorCode =
   | 'bad_request'
+  | 'bad_file'
   | 'unknown_op'
   | 'not_found'
   | 'not_allowed'

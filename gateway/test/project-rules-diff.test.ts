@@ -143,4 +143,19 @@ describe('diffProjectRules', () => {
     expect(diff(fileItems, [], [], git).pending[0].commit).toMatchObject({ author: 'Pieter', summary: 'allow a' });
     expect(diff(fileItems, [], [], { ...git, lines: [sha1, null] }).pending[0].commit).toEqual({ sha: null });
   });
+
+  // A removed line leaves no trace in git.lines: without `dirty` an uncommitted removal
+  // would be shown as the last commit's, though that commit still has the rule.
+  it('says not committed yet for a removal while the file has uncommitted edits', () => {
+    const sha = '3'.repeat(40);
+    const last = { sha, author: 'Alice', time: 1, summary: 'add rules incl. telemetry block' };
+    const rows = [row('telemetry.example.com', 'deny', { source: 'project-file' })];
+    const fileItems = items([{ host: 'a.com', action: 'allow' }]);
+    const removal = (git: GitInfo) => diff(fileItems, [...rows, row('a.com', 'allow')], [], git).pending[0];
+    expect(removal({ lines: [sha], commits: { [sha]: last }, last, dirty: true }).commit).toEqual({ sha: null });
+    expect(removal({ lines: [sha], commits: { [sha]: last }, last, dirty: false }).commit).toEqual(last);
+    // An older agent sends no `dirty`: a line not committed yet still tells.
+    expect(removal({ lines: [sha, null], commits: { [sha]: last }, last }).commit).toEqual({ sha: null });
+    expect(removal({ lines: [sha], commits: { [sha]: last }, last }).commit).toEqual(last);
+  });
 });

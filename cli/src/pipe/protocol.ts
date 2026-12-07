@@ -26,7 +26,8 @@ export const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
 export const MAX_TOOL_TIMEOUT_MS = 15 * 60 * 1000;
 
-export type ErrorCode = 'bad_request' | 'unknown_op' | 'not_found' | 'not_allowed' | 'tool_missing' | 'internal';
+/** `bad_file`: the folder is fine, the file asked for in it is not (too large, not a regular file). */
+export type ErrorCode = 'bad_request' | 'bad_file' | 'unknown_op' | 'not_found' | 'not_allowed' | 'tool_missing' | 'internal';
 
 export interface PipeRequest {
   v: number;

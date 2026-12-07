@@ -29,6 +29,7 @@ const PIPE_ERROR_STATUS: Record<string, number> = {
   tool_missing: 503,
   not_found: 404,
   bad_request: 400,
+  bad_file: 400,
   not_allowed: 403,
 };
 

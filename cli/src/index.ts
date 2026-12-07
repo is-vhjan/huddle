@@ -213,7 +213,9 @@ Start options:
                                      Huddle builds it once with its own layer on top
   --empty                            Empty container without a workspace
   --apply-project-rules              Make the container's rules match huddle.json unasked:
-                                     apply its changes and remove the rules it doesn't list
+                                     apply its changes (also ones declined before) and
+                                     remove the rules it doesn't list; a rule two files
+                                     want differently waits for you
   --decline-project-rules            Decline all of them unasked (default: ask; without
                                      a terminal they wait for a review)
   --no-vscode-config                 Do not write the per-container attach config

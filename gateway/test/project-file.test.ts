@@ -48,6 +48,8 @@ describe('parseProjectFile', () => {
     ['a duplicate host', file([{ host: 'a.com', action: 'allow' }, { host: 'A.com', action: 'deny' }]), /rules\[1\].*more than once/],
     ['an unknown firewall field', JSON.stringify({ version: 1, firewall: { rule: [] } }), /firewall: unknown field "rule"/],
     ['rules: null', JSON.stringify({ version: 1, firewall: { rules: null } }), /firewall.rules must be a list/],
+    ['firewall: null', JSON.stringify({ version: 1, firewall: null }), /firewall must be an object/],
+    ['firewall: a list', JSON.stringify({ version: 1, firewall: [] }), /firewall must be an object/],
   ])('refuses %s', (_name, text, error) => {
     expect(() => parseProjectFile(text as string)).toThrow(error as RegExp);
   });
@@ -70,6 +72,14 @@ describe('parseProjectFile', () => {
     ].join('\n');
     const lines = Object.fromEntries(parseProjectFile(text).items.map((i) => [i.key, i.lines]));
     expect(lines).toEqual({ 'a.com': [4], 'b.com': [6, 7, 8, 9], 'b.com/x': [6, 7, 8, 9] });
+  });
+
+  // Windows PowerShell 5.1's `Set-Content -Encoding UTF8` starts the file with a byte order mark.
+  it('reads a file that starts with a UTF-8 byte order mark, with the same lines', () => {
+    const text = file([{ host: 'a.com', action: 'allow' }]);
+    const plain = parseProjectFile(text);
+    expect(parseProjectFile('﻿' + text)).toEqual(plain);
+    expect(plain.items[0].lines).toEqual([6, 7]);
   });
 
   it('takes the lines from firewall.rules only, and from the last one like JSON.parse', () => {

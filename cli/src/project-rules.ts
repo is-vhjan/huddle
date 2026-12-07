@@ -60,19 +60,27 @@ export function describeChange(c: Change): string {
 
 const KEYS: Record<string, Choice> = { a: 'apply', d: 'decline', l: 'later' };
 
+/** What a rule's settings come down to, as the gateway compares them (gateway/src/project-file.ts). */
+const fingerprint = (i: Change['item']) => (i.path === null && i.pathOnly ? 'path-only' : i.action + (i.noIntercept ? ',no-tls' : ''));
+
 /**
  * The user's choices per file. With a flag everything gets that choice, without
  * a terminal everything stays Later; otherwise the user is asked.
+ * --apply-project-rules makes the rules match the files, so it also applies what was declined before.
+ * Two files that want a rule differently are never settled by "all": that rule waits for the user.
  */
 export async function chooseProjectRules(
   files: CheckedFile[],
   opts: { mode: Mode; interactive: boolean; prompt: (q: string) => Promise<string> },
 ): Promise<DecideFile[]> {
-  const applied = new Set<string>();
+  /** Per rule key: the settings already chosen to apply, from whichever file. */
+  const applied = new Map<string, string>();
   const out: DecideFile[] = [];
-  for (const f of files.filter((x) => x.status === 'ok' && x.pending.length)) {
-    console.log(`\n${bold('huddle.json')} ${dim(`(${f.folder})`)}: ${f.pending.length} rule change${f.pending.length === 1 ? '' : 's'}`);
-    for (const c of f.pending) console.log(describeChange(c));
+  const toReview = (f: CheckedFile) => (opts.mode === 'apply' ? [...f.pending, ...f.declined] : f.pending);
+  for (const f of files.filter((x) => x.status === 'ok' && toReview(x).length)) {
+    const changes = toReview(f);
+    console.log(`\n${bold('huddle.json')} ${dim(`(${f.folder})`)}: ${changes.length} rule change${changes.length === 1 ? '' : 's'}`);
+    for (const c of changes) console.log(describeChange(c));
     let all: Choice | 'one' | undefined = opts.mode === 'ask' ? undefined : opts.mode;
     if (!all && opts.interactive) {
       const key = await opts.prompt(`  ${cyan('[A]')} apply all  ${cyan('[D]')} decline all  ${cyan('[L]')} all later  ${cyan('[r]')} one by one  ${cyan('[q]')} quit: `);
@@ -80,15 +88,28 @@ export async function chooseProjectRules(
       all = key.toLowerCase() === 'r' ? 'one' : KEYS[key.toLowerCase()] ?? 'later';
     }
     const decisions: Record<string, Choice> = {};
-    for (const c of f.pending) {
+    for (const c of changes) {
       let choice = all === 'one' ? KEYS[(await opts.prompt(`  ${what(c)}: ${cyan('[a]')}pply ${cyan('[d]')}ecline ${cyan('[l]')}ater: `)).toLowerCase()] ?? 'later' : all;
-      // Two files can't both set the same rule: the first one applied wins, the other waits.
-      if (choice === 'apply' && applied.has(c.item.key)) choice = 'later';
-      if (choice === 'apply') applied.add(c.item.key);
+      if (choice === 'apply') {
+        const fp = fingerprint(c.item);
+        const other = applied.get(c.item.key);
+        // Another file wants this rule differently: "apply all" doesn't pick one, the user does.
+        if (all !== 'one' && c.conflict) {
+          console.log(yellow(`  [!] ${c.item.key}: not applied, huddle.json in ${c.conflict} wants it differently; choose one with \`huddle project-rules\``));
+          choice = 'later';
+        } else if (other !== undefined && other !== fp) {
+          console.log(yellow(`  [!] ${c.item.key}: not applied, you already applied the other file's version`));
+          choice = 'later';
+        } else {
+          applied.set(c.item.key, fp);
+        }
+      }
       if (choice) decisions[c.id] = choice;
     }
     // A path without its host's path mode isn't applied: it waits with the host.
-    for (const c of f.pending) if (c.needs && decisions[c.id] === 'apply' && decisions[c.needs] !== 'apply') decisions[c.id] = 'later';
+    for (const c of changes) if (c.needs && decisions[c.id] === 'apply' && decisions[c.needs] !== 'apply') decisions[c.id] = 'later';
+    // A declined change is only sent when it is applied now: anything else would undo the Decline.
+    for (const c of f.declined) if (decisions[c.id] !== 'apply') delete decisions[c.id];
     out.push({ folder: f.folder, hash: f.hash!, decisions });
   }
   return out;

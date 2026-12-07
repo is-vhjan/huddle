@@ -11,7 +11,7 @@ import { ensurePathModeMarker } from './rules';
 import { hostPipe, HostPipe, HostPipeError } from './host-pipe';
 import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
 import { fingerprint, parseProjectFile, ProjectFileError, type ProjectItem } from './project-file';
-import { diffProjectRules, PROJECT_RULE_SOURCE, type Change, type Decision, type FileDiff, type GitInfo, type RuleRow } from './project-rules-diff';
+import { diffProjectRules, isDirty, PROJECT_RULE_SOURCE, type Change, type Decision, type FileDiff, type GitInfo, type RuleRow } from './project-rules-diff';
 
 export { PROJECT_RULE_SOURCE };
 type Pipe = Pick<HostPipe, 'call'>;
@@ -72,6 +72,8 @@ async function readFile(pipe: Pipe, folder: string): Promise<ReadFile> {
     reply = await pipe.call('project.file', { cwd: folder }, { timeoutMs: READ_TIMEOUT_MS });
   } catch (err) {
     if (!(err instanceof HostPipeError)) throw err;
+    // The file is there but can't be used (too large, not a regular file): an error in the file.
+    if (err.code === 'bad_file') return { folder, status: 'invalid', error: err.message };
     const error = err.code === 'unknown_op' ? 'the Huddle CLI on this machine is too old to read huddle.json; update it' : err.message;
     return { folder, status: 'unavailable', error };
   }
@@ -161,6 +163,8 @@ export async function checkProjectRules(container: unknown, folders: unknown, pi
   const diffs = diff(name, files);
   return files.map(({ folder, status, error, hash, skipped, git }) => ({
     folder, status, error, hash, skipped, lastCommit: git?.last ?? null,
+    // The file has edits after its last commit: its "last change" isn't all there is.
+    uncommitted: isDirty(git ?? null),
     ...(diffs.find((d) => d.folder === folder) ?? { pending: [], declined: [], managed: [], applied: [] }),
   }));
 }
@@ -221,6 +225,32 @@ export async function decideProjectRules(container: unknown, files: unknown, pip
   if (chosen.some((x) => x.choice === 'apply')) notifyStateChanged();
   const count = (choice: Choice) => chosen.filter((x) => x.choice === choice).length;
   return { applied: count('apply'), declined: count('decline'), later: count('later') };
+}
+
+/**
+ * The container's own rules and huddle.json decisions as they are now. The returned
+ * function puts them back: a start applies the chosen changes before it creates the
+ * container, and when that creation fails the choices mustn't stay behind without it.
+ */
+export function snapshotProjectRules(container: string): () => void {
+  const rules = db.prepare(`SELECT * FROM rules WHERE container_id = ?`).all(container) as Record<string, unknown>[];
+  const decisions = db.prepare(`SELECT * FROM project_rule_decisions WHERE container_name = ?`).all(container) as Record<string, unknown>[];
+  const put = (table: string, rows: Record<string, unknown>[]) => {
+    for (const r of rows) {
+      const cols = Object.keys(r);
+      db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => r[c]));
+    }
+  };
+  return () => {
+    db.transaction(() => {
+      db.prepare(`DELETE FROM rules WHERE container_id = ?`).run(container);
+      db.prepare(`DELETE FROM project_rule_decisions WHERE container_name = ?`).run(container);
+      put('rules', rules);
+      put('project_rule_decisions', decisions);
+    })();
+    logAudit({ containerId: container, domain: '', action: 'project-rules:rollback', path: 'the start failed; the huddle.json changes applied for it were undone' });
+    notifyStateChanged();
+  };
 }
 
 export function sendProjectRulesError(reply: { code(n: number): { send(b: unknown): unknown } }, err: unknown) {

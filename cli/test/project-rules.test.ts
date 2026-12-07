@@ -55,9 +55,33 @@ describe('chooseProjectRules', () => {
       .toEqual({ 'add:a.com:path-only': 'apply', 'add:a.com/x:allow': 'apply' });
   });
 
-  it('never applies both sides of a conflict', async () => {
+  it('never settles a conflict by "all": the user picks one side', async () => {
     const two = [file('/a', [change('add:x.com:allow', { conflict: '/b' })]), file('/b', [change('add:x.com:deny', { conflict: '/a' })])];
     const out = await chooseProjectRules(two, { mode: 'apply', interactive: false, prompt: noPrompt });
-    expect(out.map((f) => f.decisions)).toEqual([{ 'add:x.com:allow': 'apply' }, { 'add:x.com:deny': 'later' }]);
+    expect(out.map((f) => f.decisions)).toEqual([{ 'add:x.com:allow': 'later' }, { 'add:x.com:deny': 'later' }]);
+    // One by one the user picks: applying the other side too is refused.
+    const keys = (seq: string[]) => async () => seq.shift()!;
+    const picked = await chooseProjectRules(two, { mode: 'ask', interactive: true, prompt: keys(['r', 'a', 'r', 'a']) });
+    expect(picked.map((f) => f.decisions)).toEqual([{ 'add:x.com:allow': 'apply' }, { 'add:x.com:deny': 'later' }]);
+  });
+
+  it('applies a rule from two files that agree on it in both', async () => {
+    const two = [file('/a', [change('add:x.com:allow')]), file('/b', [change('add:x.com:allow')])];
+    const out = await chooseProjectRules(two, { mode: 'apply', interactive: false, prompt: noPrompt });
+    expect(out.map((f) => f.decisions)).toEqual([{ 'add:x.com:allow': 'apply' }, { 'add:x.com:allow': 'apply' }]);
+  });
+
+  it('--apply-project-rules also applies what was declined before; other modes leave a Decline alone', async () => {
+    const f: CheckedFile = { ...file('/a', [change('add:a.com:allow')]), declined: [change('add:b.com:deny', { label: 'declined-earlier' })] };
+    expect((await chooseProjectRules([f], { mode: 'apply', interactive: false, prompt: noPrompt }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'apply', 'add:b.com:deny': 'apply' });
+    expect((await chooseProjectRules([f], { mode: 'decline', interactive: false, prompt: noPrompt }))[0].decisions)
+      .toEqual({ 'add:a.com:allow': 'decline' });
+    // Only declined changes, nothing pending: nothing to ask about unless it's --apply-project-rules.
+    const onlyDeclined: CheckedFile = { ...f, pending: [] };
+    expect(await chooseProjectRules([onlyDeclined], { mode: 'ask', interactive: true, prompt: noPrompt })).toEqual([]);
+    // A declined change that conflicts stays declined: "later" would undo the Decline.
+    const conflicting: CheckedFile = { ...file('/a', []), declined: [change('add:b.com:deny', { conflict: '/b' })] };
+    expect((await chooseProjectRules([conflicting], { mode: 'apply', interactive: false, prompt: noPrompt }))[0].decisions).toEqual({});
   });
 });

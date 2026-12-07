@@ -44,7 +44,7 @@ import { validateEnvVarName, validateEnvValue } from './env-mappings';
 import { containerPathError, defaultMultiMountWorkspace } from './workspace-root';
 import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
 import { registerHostPipeRoutes } from './host-pipe-routes';
-import { registerProjectRulesRoutes, decideProjectRules, ProjectRulesError, sendProjectRulesError, type DecideFile } from './project-rules';
+import { registerProjectRulesRoutes, decideProjectRules, snapshotProjectRules, ProjectRulesError, sendProjectRulesError, type DecideFile } from './project-rules';
 import { DOCKER_ACTIONS, getEffectivePolicies, isKnownAction } from './docker-actions';
 import { ensurePathModeMarker, settlePathRule, createOperatorRule, DuplicateRuleError } from './rules';
 import { sbxTrustsHuddleCa } from './environments/sbx-store';
@@ -1072,9 +1072,18 @@ export async function createApiServer(): Promise<FastifyInstance> {
           return reply.code(409).send({ error: `Container '${containerName}' already exists. Remove it first.` });
         }
         if (params.isolated) clearContainerAuthorizations(containerName);
-        // Before the start, so the chosen rules hold from the container's first request.
+        // Before the start, so the chosen rules hold from the container's first request;
+        // undone when the container doesn't come up.
+        const undoProjectRules = projectRules?.length ? snapshotProjectRules(containerName) : undefined;
         if (projectRules?.length) await decideProjectRules(containerName, projectRules);
-        const id = await createAndStartContainer(params);
+        let id: string;
+        try {
+          id = await createAndStartContainer(params);
+        } catch (err) {
+          // Only when there is no container: one that was created but didn't start keeps its rules.
+          if (undoProjectRules && !(await containerNameTaken(containerName).catch(() => true))) undoProjectRules();
+          throw err;
+        }
         // "Remember for this workspace directory" — only after a successful
         // start, and only when there is a directory to key on (#108).
         const rememberKey = envWorkspaceKey(fwd, normalizedMounts);

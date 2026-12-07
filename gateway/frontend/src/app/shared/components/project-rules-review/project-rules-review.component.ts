@@ -49,7 +49,8 @@ const rel = new RelTimePipe();
         <div class="pr-file">
           <div class="pr-head">
             <span><strong>huddle.json</strong> <span class="pr-muted">in {{ f.folder }}</span></span>
-            @if (f.lastCommit) { <span class="pr-muted">last change: {{ who(f.lastCommit) }}</span> }
+            @if (f.lastCommit) { <span class="pr-muted">last commit: {{ who(f.lastCommit) }}</span> }
+            @if (f.uncommitted) { <span class="pr-warn" title="huddle.json was changed after its last commit; changes from those edits say “not committed yet”.">+ edits not committed yet</span> }
             @if (f.pending.length) {
               <span class="pr-spacer"></span>
               <button type="button" class="btn btn-ghost btn-sm" (click)="selectAll(f, true)">Select all</button>
@@ -106,6 +107,8 @@ const rel = new RelTimePipe();
   styles: [`
     .pr-file { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .5rem .75rem; margin: .5rem 0; }
     .pr-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .25rem; }
+    /* A long folder path has no spaces to break at: let it wrap instead of widening the dialog. */
+    .pr-head > span { min-width: 0; overflow-wrap: anywhere; }
     .pr-spacer { flex: 1; }
     .pr-row { display: flex; gap: .6rem; align-items: flex-start; padding: .4rem 0; border-top: 1px solid var(--border); font-size: 13px; }
     .pr-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }

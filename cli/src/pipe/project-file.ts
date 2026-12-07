@@ -5,6 +5,7 @@
 
 import { readFolderFile, resolveBin, execTool, checkToolCwd } from './tools';
 import { CONFIG_DIR } from '../config';
+import { PipeError } from './protocol';
 
 export const PROJECT_FILE = 'huddle.json';
 export const MAX_PROJECT_FILE_BYTES = 64 * 1024;
@@ -27,6 +28,11 @@ export interface GitInfo {
   commits: Record<string, Commit>;
   /** The last commit that touched the file, null when it was never committed. */
   last: Commit | null;
+  /**
+   * The file differs from the committed one (line endings aside), or isn't committed.
+   * A removed line leaves no trace in `lines`, so this is how a removal is known to be uncommitted.
+   */
+  dirty: boolean;
 }
 
 /** `git blame --porcelain` output → per line: the commit that last changed it, and its text. */
@@ -98,17 +104,27 @@ async function gitInfo(dir: string, text: string): Promise<GitInfo | null> {
   const last = sha ? { sha, author, time: Number(time), summary } : null;
   const blame = last ? await run(['blame', '--porcelain', '--no-textconv', 'HEAD', '--', PROJECT_FILE]) : null;
   // Not in HEAD (never committed, or deleted there): nothing of it is committed.
-  if (!blame || blame.code !== 0) return { lines: Array(now.length).fill(null), commits: {}, last };
+  if (!blame || blame.code !== 0) return { lines: Array(now.length).fill(null), commits: {}, last, dirty: true };
   const committed = parseBlame(blame.stdout);
   const head = committed.text.map((l) => l.replace(/\r$/, ''));
-  return { lines: matchLines(now, head, committed.lines), commits: committed.commits, last };
+  const dirty = now.length !== head.length || now.some((l, i) => l !== head[i]);
+  return { lines: matchLines(now, head, committed.lines), commits: committed.commits, last, dirty };
 }
 
 export async function projectFile(
   args: Record<string, unknown>,
   huddleHome: string = CONFIG_DIR,
 ): Promise<{ text: string | null; git?: GitInfo | null }> {
-  const text = readFolderFile(args.cwd, PROJECT_FILE, MAX_PROJECT_FILE_BYTES, huddleHome);
+  // A bad folder is a bad request; a bad file in it (too large, not a regular file) is
+  // `bad_file`, so the gateway can show it as an error in the file, not as "couldn't check".
+  const dir = checkToolCwd(args.cwd, huddleHome);
+  let text: string | null;
+  try {
+    text = readFolderFile(dir, PROJECT_FILE, MAX_PROJECT_FILE_BYTES, huddleHome);
+  } catch (err) {
+    if (err instanceof PipeError && err.code === 'bad_request') throw new PipeError('bad_file', err.message);
+    throw err;
+  }
   if (text === null) return { text };
-  return { text, git: await gitInfo(checkToolCwd(args.cwd, huddleHome), text) };
+  return { text, git: await gitInfo(dir, text) };
 }

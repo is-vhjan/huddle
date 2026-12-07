@@ -30,7 +30,12 @@ describe('project.file', () => {
     const t = tmp();
     try {
       fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'x'.repeat(MAX_PROJECT_FILE_BYTES + 1));
-      await expect(projectFile({ cwd: t.proj }, t.home)).rejects.toThrow(/larger than/);
+      // The folder is fine, the file is not: bad_file, which the gateway shows as an error in the file.
+      await expect(projectFile({ cwd: t.proj }, t.home)).rejects.toMatchObject({ code: 'bad_file', message: expect.stringMatching(/larger than/) });
+      fs.rmSync(path.join(t.proj, 'huddle.json'));
+      fs.mkdirSync(path.join(t.proj, 'huddle.json'));
+      await expect(projectFile({ cwd: t.proj }, t.home)).rejects.toMatchObject({ code: 'bad_file' });
+      await expect(projectFile({ cwd: path.join(t.proj, 'nope') }, t.home)).rejects.toMatchObject({ code: 'bad_request' });
       await expect(projectFile({ cwd: t.home }, t.home)).rejects.toThrow(/Huddle's own folder/);
     } finally { t.done(); }
   });
@@ -57,7 +62,7 @@ describe('project.file', () => {
       git(t.proj, 'init', '-q');
       fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\nb\n');
       const r = await projectFile({ cwd: t.proj }, t.home);
-      expect(r.git).toEqual({ lines: [null, null], commits: {}, last: null });
+      expect(r.git).toEqual({ lines: [null, null], commits: {}, last: null, dirty: true });
     } finally { t.done(); }
   });
 
@@ -72,6 +77,26 @@ describe('project.file', () => {
       const r = await projectFile({ cwd: t.proj }, t.home);
       const sha = r.git!.last!.sha;
       expect(r.git!.lines).toEqual([sha, null, sha]);
+      expect(r.git!.dirty).toBe(true);
+      // Only the line endings differ: the same as committed.
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\r\nb\r\n');
+      expect((await projectFile({ cwd: t.proj }, t.home)).git!.dirty).toBe(false);
+    } finally { t.done(); }
+  });
+
+  // A removed line leaves no trace in `lines` (every line left is committed), so only
+  // `dirty` tells the gateway that a removal isn't committed yet.
+  it('knows the file is dirty when lines were only removed', async () => {
+    const t = tmp();
+    try {
+      git(t.proj, 'init', '-q');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\nb\nc\n');
+      git(t.proj, 'add', 'huddle.json');
+      git(t.proj, 'commit', '-q', '-m', 'first');
+      fs.writeFileSync(path.join(t.proj, 'huddle.json'), 'a\nc\n');
+      const r = await projectFile({ cwd: t.proj }, t.home);
+      expect(r.git!.lines).toEqual([r.git!.last!.sha, r.git!.last!.sha]);
+      expect(r.git!.dirty).toBe(true);
     } finally { t.done(); }
   });
 

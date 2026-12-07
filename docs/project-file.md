@@ -33,12 +33,14 @@ differs from what a devcontainer has, Huddle shows the changes and the user deci
 Validation is fail-closed: an unknown field in a rule, a bad host or a newer `version` makes the whole file
 invalid. Nothing from an invalid file is offered, and the error names the rule. Unknown top-level sections are
 skipped with a note, so a file written for a newer Huddle still works in an older one. Caps: 64 KiB, 500 rules,
-50 paths per rule. [`schemas/huddle.schema.json`](../schemas/huddle.schema.json) gives editors autocompletion.
+50 paths per rule; a larger file, or a `huddle.json` that isn't a regular file, is shown as an error in the file too.
+A UTF-8 byte order mark at the start (as Windows PowerShell 5.1 writes one) is fine.
+[`schemas/huddle.schema.json`](../schemas/huddle.schema.json) gives editors autocompletion.
 
 `firewall.rules` is the complete list of the container's rules. Without it (no `firewall`, or a `firewall`
 without `rules`) the file says nothing about the firewall: nothing is compared and nothing is offered for removal.
 With it, even `"rules": []`, every rule of the container that isn't listed is offered for removal, so an empty
-list is how a team says "no rules". `null` is not a list and makes the file invalid.
+list is how a team says "no rules". `null` is not a list and makes the file invalid, as does `"firewall": null`.
 
 Applied rules are ordinary rules **for that one devcontainer** (scope = its name). They're marked `huddle.json`
 in the firewall lists. Other containers and global rules are never touched.
@@ -57,7 +59,9 @@ per path. Anything that isn't exactly the same is shown, however it came to diff
 
 A path change needs its host in path mode, so it can only be applied together with the host's *only listed paths*
 change; removing that host also removes the file's path rules for it. Each change shows the `reason`, and who changed it in git: `author · commit · message · when`, or **not committed
-yet**. Risky changes are flagged with ⚠ (wildcard allow, TLS inspection off, deny → allow, removing a block). A
+yet**. A removal is *not committed yet* whenever the file has uncommitted edits (a removed line leaves nothing to
+blame, so it can't be told apart from them), and the file's header then says *edits not committed yet* next to its
+last commit. Risky changes are flagged with ⚠ (wildcard allow, TLS inspection off, deny → allow, removing a block). A
 rule that a firewall group or the team rules folder manages is shown, but the file can't change it. When two
 mounted folders' files disagree on a rule, both are shown and only one can be applied.
 
@@ -76,13 +80,16 @@ removal keeps the rule.
 
 - **Start dialog** (portal): once the folder and name are set, a *Project rules* section lists the changes, with
   *Select all* / *Deselect all*. The Start button sums up the choices (`Start (2 apply · 1 decline · 3 later)`).
-  The gateway applies them before the container starts, so its first request already has them.
+  The gateway applies them before the container starts, so its first request already has them. If the container
+  can't be created after all, the rules and decisions are put back as they were (`project-rules:rollback` in the
+  audit log).
 - **Container page**, firewall tab: *Project rules* with Waiting / Declined / Applied, *Check now* (e.g. after a
   `git pull`) and *Save choices*.
 - **CLI**: `huddle start` lists the changes and asks `[A]pply all / [D]ecline all / [L]ater / [r] one by one`.
   `--apply-project-rules` (make the rules match the file: apply every change, removals of the user's own rules
-  included) / `--decline-project-rules` skip the question. Without a terminal, everything stays
-  Later. `huddle project-rules [container]` reviews a running container again.
+  and changes declined before included) / `--decline-project-rules` skip the question. Without a terminal,
+  everything stays Later. A rule that two files want differently is never applied by *apply all* or the flag: it
+  stays Later and the CLI says so; pick one side one by one. Two files that agree on a rule both apply it. `huddle project-rules [container]` reviews a running container again.
 
 ## How it works
 

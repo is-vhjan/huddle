@@ -24,7 +24,16 @@ export interface RuleRow {
 
 export interface Commit { sha: string; author: string; time: number; summary: string }
 /** What the host agent's `project.file` op reports from git (null sha = not committed yet). */
-export interface GitInfo { lines: (string | null)[]; commits: Record<string, Commit>; last: Commit | null }
+export interface GitInfo {
+  lines: (string | null)[];
+  commits: Record<string, Commit>;
+  last: Commit | null;
+  /** The file differs from its last commit. Missing from an older agent: then only lines not committed tell. */
+  dirty?: boolean;
+}
+
+/** Whether the file has edits that aren't committed: a removed line leaves no trace in `lines`. */
+export const isDirty = (git: GitInfo | null): boolean => !!git && (git.dirty ?? git.lines.some((l) => l === null));
 /** Who last changed a rule: a commit, or `{ sha: null }` when that is not committed yet. */
 export type CommitRef = Commit | { sha: null };
 
@@ -177,8 +186,9 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
     };
     place(out[fi], {
       id: `remove:${key}:${fp}`, kind: 'remove', item, current: fp, label: 'new',
-      // Who dropped it from the file: its last commit. A rule that never came from a file has none.
-      commit: fromFile ? files[fi].git?.last ?? undefined : undefined,
+      // Who dropped it from the file: its last commit, or not committed yet when the file has
+      // uncommitted edits (the removal may be one of them). A rule that never came from a file has none.
+      commit: !fromFile ? undefined : isDirty(files[fi].git) ? { sha: null } : files[fi].git?.last ?? undefined,
       risky: risk('remove', item),
       ...(fromFile ? {} : { notFromFile: true }),
     }, fp, decided(files[fi].folder, key), managerOf(row));

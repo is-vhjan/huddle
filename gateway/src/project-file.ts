@@ -113,6 +113,9 @@ function parseRule(raw: unknown, where: string, lines: number[]): ProjectItem[] 
  * nothing about them; with it, even `[]`, that list is all the container should have.
  */
 export function parseProjectFile(text: string): { items: ProjectItem[]; skipped: string[]; firewall: boolean } {
+  // A UTF-8 byte order mark, as Windows PowerShell 5.1 (`-Encoding UTF8`) writes one: not part of the JSON.
+  // It takes no line of its own, so the rule lines for git blame stay the same.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let root: unknown;
   try {
     root = JSON.parse(text);
@@ -125,7 +128,8 @@ export function parseProjectFile(text: string): { items: ProjectItem[]; skipped:
   }
   if (root.version !== 1) throw new ProjectFileError('version must be 1');
   const skipped = Object.keys(root).filter((k) => !TOP_LEVEL.has(k));
-  const firewall = root.firewall ?? {};
+  // Left out, it says nothing about the firewall; `null` is no object, like `"rules": null`.
+  const firewall = 'firewall' in root ? root.firewall : {};
   if (!isObject(firewall)) throw new ProjectFileError('firewall must be an object');
   unknownField(firewall, new Set(['rules']), 'firewall');
   if (!('rules' in firewall)) return { items: [], skipped, firewall: false };

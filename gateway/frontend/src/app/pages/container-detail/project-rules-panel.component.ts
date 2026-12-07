@@ -63,7 +63,8 @@ export class ProjectRulesPanelComponent implements OnChanges {
     return this.files.reduce((n, f) => n + f.pending.length, 0);
   }
 
-  check(): void {
+  /** `notice`: why the list was checked again, kept on screen once the new list is in. */
+  check(notice = ''): void {
     const folders = projectFolders(this.labels);
     if (!folders.length) return;
     this.busy = true;
@@ -71,7 +72,7 @@ export class ProjectRulesPanelComponent implements OnChanges {
       next: ({ files }) => {
         this.files = files.filter((f) => f.status !== 'none');
         this.choices = new Map();
-        this.error = '';
+        this.error = notice;
         this.busy = false;
       },
       error: (err) => { this.error = err.message; this.busy = false; },
@@ -80,14 +81,20 @@ export class ProjectRulesPanelComponent implements OnChanges {
 
   save(): void {
     this.busy = true;
+    this.status = '';
     this.api.decideProjectRules(this.container, toDecisions(this.files, this.choices)).subscribe({
       next: (r) => {
         this.status = `${r.applied} applied, ${r.declined} declined, ${r.later} later.`;
         if (r.applied) this.changed.emit();
         this.check();
       },
-      // A file that changed since it was shown, or that can't be read now: show what it is now.
-      error: (err) => { this.error = err.message; this.busy = false; if (err.code === 'file_changed' || err.code === 'unavailable') this.check(); },
+      // A file that changed since it was shown, or that can't be read now: show what it is now,
+      // and say why the choices are gone (nothing was saved).
+      error: (err) => {
+        this.error = err.message;
+        this.busy = false;
+        if (err.code === 'file_changed' || err.code === 'unavailable') this.check(`${err.message}. Nothing was saved; choose again.`);
+      },
     });
   }
 }

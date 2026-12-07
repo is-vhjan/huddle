@@ -117,7 +117,7 @@ Main flags:
 --image <image>
 --empty
 --no-vscode-config
---apply-project-rules        (make the container's rules match huddle.json unasked, removing rules it doesn't list)
+--apply-project-rules        (make the container's rules match huddle.json unasked, also applying changes declined before and removing rules it doesn't list; a rule two files want differently waits for you)
 --decline-project-rules      (decline them all unasked; default: ask per change)
 -i, --interactive
 --container <name>
