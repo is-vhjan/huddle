@@ -63,7 +63,8 @@ export interface Change {
   needs?: string;
 }
 
-export interface FileInput { folder: string; items: ProjectItem[]; git: GitInfo | null }
+/** `firewall`: the file lists the firewall rules (`firewall.rules`, even empty); without it, it says nothing about them. */
+export interface FileInput { folder: string; items: ProjectItem[]; git: GitInfo | null; firewall: boolean }
 export interface FileDiff { folder: string; pending: Change[]; declined: Change[]; managed: Change[]; applied: Decision[] }
 
 const keyOf = (domain: string, path: string | null) => domain.toLowerCase() + (path ?? '');
@@ -111,7 +112,9 @@ function place(out: FileDiff, change: Change, fp: string, decision: Decision | u
 /**
  * Everything in which the container's own rules and the files differ: a rule of
  * a file the container doesn't have exactly (add/change), and a rule of the
- * container that no file has (remove), whether it came from a file or not.
+ * container that no file has (remove), whether it came from a file or not. Only
+ * when a file lists the firewall rules: a file without `firewall.rules` says
+ * nothing about them, so it never asks to remove anything.
  * `complete` is false when a file couldn't be read: then nothing is offered for
  * removal, since that file may have it.
  */
@@ -160,11 +163,12 @@ export function diffProjectRules(container: string, files: FileInput[], rows: Ru
   });
 
   // Removals: every rule of the container that no file has. Shown with the file it was
-  // decided on before, else the first one.
-  if (!complete || !files.length) return out;
+  // decided on before, else the first file that lists firewall rules.
+  const listing = files.map((f, i) => (f.firewall ? i : -1)).filter((i) => i >= 0);
+  if (!complete || !listing.length) return out;
   for (const [key, row] of own) {
     if (row.status === 'requested' || wanted.some((w) => w.has(key))) continue;
-    const fi = Math.max(0, files.findIndex((f) => decided(f.folder, key)));
+    const fi = listing.find((i) => decided(files[i].folder, key)) ?? listing[0];
     const fp = rowFingerprint(row);
     const fromFile = row.source === PROJECT_RULE_SOURCE;
     const item: ProjectItem = {

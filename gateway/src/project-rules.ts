@@ -31,12 +31,15 @@ interface ReadFile {
   hash?: string;
   skipped?: string[];
   items?: ProjectItem[];
+  firewall?: boolean;
   git?: GitInfo | null;
 }
 
 const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const MAX_FOLDERS = 20;
 const CHOICES = new Set(['apply', 'decline', 'later']);
+// The agent runs up to three git commands of at most 5 s each, on top of reading the file.
+const READ_TIMEOUT_MS = 30_000;
 
 function checkContainer(name: unknown): string {
   if (typeof name !== 'string' || !CONTAINER_RE.test(name)) throw new ProjectRulesError(400, 'invalid_request', 'container must be a container name');
@@ -55,16 +58,25 @@ function checkList<T>(list: unknown, what: string): T[] {
   return list;
 }
 
+/** Each folder once: a folder listed twice would be read, applied and counted twice. */
+function checkUnique(folders: string[]): string[] {
+  if (new Set(folders.map((f) => f.toLowerCase())).size !== folders.length) {
+    throw new ProjectRulesError(400, 'invalid_request', 'a folder is listed more than once');
+  }
+  return folders;
+}
+
 async function readFile(pipe: Pipe, folder: string): Promise<ReadFile> {
-  let reply: { text: string | null; git?: GitInfo | null };
+  let reply: { text?: unknown; git?: GitInfo | null } | null;
   try {
-    reply = await pipe.call('project.file', { cwd: folder }, { timeoutMs: 15_000 });
+    reply = await pipe.call('project.file', { cwd: folder }, { timeoutMs: READ_TIMEOUT_MS });
   } catch (err) {
     if (!(err instanceof HostPipeError)) throw err;
     const error = err.code === 'unknown_op' ? 'the Huddle CLI on this machine is too old to read huddle.json; update it' : err.message;
     return { folder, status: 'unavailable', error };
   }
-  if (reply.text === null) return { folder, status: 'none' };
+  if (reply?.text === null) return { folder, status: 'none' };
+  if (typeof reply?.text !== 'string') return { folder, status: 'unavailable', error: 'the host agent sent no file text' };
   const hash = crypto.createHash('sha256').update(reply.text).digest('hex');
   try {
     return { folder, status: 'ok', hash, ...parseProjectFile(reply.text), git: reply.git ?? null };
@@ -88,7 +100,7 @@ function loadDecisions(container: string): Decision[] {
 }
 
 function diff(container: string, files: ReadFile[]): FileDiff[] {
-  const ok = files.filter((f) => f.status === 'ok').map((f) => ({ folder: f.folder, items: f.items!, git: f.git ?? null }));
+  const ok = files.filter((f) => f.status === 'ok').map((f) => ({ folder: f.folder, items: f.items!, git: f.git ?? null, firewall: !!f.firewall }));
   // A file that couldn't be read may have any rule: then nothing is offered for removal.
   const complete = files.every((f) => f.status === 'ok' || f.status === 'none');
   return diffProjectRules(container, ok, loadRows(container), loadDecisions(container), complete);
@@ -133,10 +145,19 @@ function saveDecision(container: string, folder: string, c: Change, state: 'appl
   ).run(container, folder, c.item.key, fingerprint(c.item), c.kind, state, JSON.stringify(c.item), c.commit ? JSON.stringify(c.commit) : null);
 }
 
+/** Drops decisions on rules that are neither in the file nor in the container anymore: nothing reads them. */
+function pruneDecisions(container: string, folder: string, items: ProjectItem[]): void {
+  const rows = db.prepare(`SELECT domain, path_pattern FROM rules WHERE container_id = ?`).all(container) as { domain: string; path_pattern: string | null }[];
+  const keep = new Set([...items.map((i) => i.key), ...rows.map((r) => r.domain.toLowerCase() + (r.path_pattern ?? ''))]);
+  const del = db.prepare(`DELETE FROM project_rule_decisions WHERE container_name = ? AND folder = ? AND item_key = ?`);
+  const keys = db.prepare(`SELECT item_key FROM project_rule_decisions WHERE container_name = ? AND folder = ?`).all(container, folder) as { item_key: string }[];
+  for (const { item_key } of keys) if (!keep.has(item_key)) del.run(container, folder, item_key);
+}
+
 /** What each folder's huddle.json would change for `container`, and what was decided before. Read-only. */
 export async function checkProjectRules(container: unknown, folders: unknown, pipe: Pipe = hostPipe) {
   const name = checkContainer(container);
-  const files = await Promise.all(checkList(folders, 'folders').map((f) => readFile(pipe, checkFolder(f))));
+  const files = await Promise.all(checkUnique(checkList(folders, 'folders').map(checkFolder)).map((f) => readFile(pipe, f)));
   const diffs = diff(name, files);
   return files.map(({ folder, status, error, hash, skipped, git }) => ({
     folder, status, error, hash, skipped, lastCommit: git?.last ?? null,
@@ -151,6 +172,7 @@ export async function checkProjectRules(container: unknown, folders: unknown, pi
 export async function decideProjectRules(container: unknown, files: unknown, pipe: Pipe = hostPipe) {
   const name = checkContainer(container);
   const input = checkList<DecideFile>(files, 'files').map((f) => ({ ...f, folder: checkFolder(f?.folder) }));
+  checkUnique(input.map((f) => f.folder));
   const read = await Promise.all(input.map((f) => readFile(pipe, f.folder)));
   read.forEach((f, i) => {
     if (f.status === 'unavailable') {
@@ -190,6 +212,7 @@ export async function decideProjectRules(container: unknown, files: unknown, pip
       if (choice === 'apply') applyChange(name, c);
       saveDecision(name, folder, c, choice === 'apply' ? 'applied' : choice === 'decline' ? 'declined' : 'later');
     }
+    for (const f of read) pruneDecisions(name, f.folder, f.items!);
   })();
   for (const { folder, c, choice } of chosen.filter((x) => x.choice === 'apply')) {
     const commit = c.commit ? (c.commit.sha ?? 'not committed') : 'no git';

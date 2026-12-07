@@ -35,6 +35,11 @@ invalid. Nothing from an invalid file is offered, and the error names the rule. 
 skipped with a note, so a file written for a newer Huddle still works in an older one. Caps: 64 KiB, 500 rules,
 50 paths per rule. [`schemas/huddle.schema.json`](../schemas/huddle.schema.json) gives editors autocompletion.
 
+`firewall.rules` is the complete list of the container's rules. Without it (no `firewall`, or a `firewall`
+without `rules`) the file says nothing about the firewall: nothing is compared and nothing is offered for removal.
+With it, even `"rules": []`, every rule of the container that isn't listed is offered for removal, so an empty
+list is how a team says "no rules". `null` is not a list and makes the file invalid.
+
 Applied rules are ordinary rules **for that one devcontainer** (scope = its name). They're marked `huddle.json`
 in the firewall lists. Other containers and global rules are never touched.
 
@@ -45,7 +50,7 @@ per path. Anything that isn't exactly the same is shown, however it came to diff
 
 - **`+` add**: in the file, and the container has no rule for it (or only a pending request).
 - **`~` change**: the container has the rule with other settings, e.g. `deny → allow`.
-- **`−` remove**: the container has a rule the file doesn't. One that came from the file says *removed from
+- **`−` remove**: the container has a rule the file doesn't (only when a file has `firewall.rules`). One that came from the file says *removed from
   huddle.json*; any other (added by hand, or by Huddle) is tagged **not from huddle.json**, so the user can remove
   it to match the shared file or keep it. Pending requests aren't rules and aren't offered. While a mounted
   folder's file can't be read, nothing is offered for removal (that file may have it).
@@ -75,7 +80,8 @@ removal keeps the rule.
 - **Container page**, firewall tab: *Project rules* with Waiting / Declined / Applied, *Check now* (e.g. after a
   `git pull`) and *Save choices*.
 - **CLI**: `huddle start` lists the changes and asks `[A]pply all / [D]ecline all / [L]ater / [r] one by one`.
-  `--apply-project-rules` / `--decline-project-rules` skip the question. Without a terminal, everything stays
+  `--apply-project-rules` (make the rules match the file: apply every change, removals of the user's own rules
+  included) / `--decline-project-rules` skip the question. Without a terminal, everything stays
   Later. `huddle project-rules [container]` reviews a running container again.
 
 ## How it works

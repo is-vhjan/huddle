@@ -13,6 +13,7 @@
       "additionalProperties": false,
       "properties": {
         "rules": {
+          "description": "All of the container's rules: any other rule of the container is offered for removal. Leave it out to say nothing about the firewall. [] means no rules.",
           "type": "array",
           "maxItems": 500,
           "items": {

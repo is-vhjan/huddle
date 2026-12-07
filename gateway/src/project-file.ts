@@ -107,8 +107,12 @@ function parseRule(raw: unknown, where: string, lines: number[]): ProjectItem[] 
   ];
 }
 
-/** Parses huddle.json. Throws ProjectFileError naming what is wrong; nothing of a bad file is used. */
-export function parseProjectFile(text: string): { items: ProjectItem[]; skipped: string[] } {
+/**
+ * Parses huddle.json. Throws ProjectFileError naming what is wrong; nothing of a bad file is used.
+ * `firewall`: whether the file lists the firewall rules at all. Without `firewall.rules` it says
+ * nothing about them; with it, even `[]`, that list is all the container should have.
+ */
+export function parseProjectFile(text: string): { items: ProjectItem[]; skipped: string[]; firewall: boolean } {
   let root: unknown;
   try {
     root = JSON.parse(text);
@@ -121,10 +125,11 @@ export function parseProjectFile(text: string): { items: ProjectItem[]; skipped:
   }
   if (root.version !== 1) throw new ProjectFileError('version must be 1');
   const skipped = Object.keys(root).filter((k) => !TOP_LEVEL.has(k));
-  const firewall = root.firewall ?? { rules: [] };
+  const firewall = root.firewall ?? {};
   if (!isObject(firewall)) throw new ProjectFileError('firewall must be an object');
   unknownField(firewall, new Set(['rules']), 'firewall');
-  const rules = firewall.rules ?? [];
+  if (!('rules' in firewall)) return { items: [], skipped, firewall: false };
+  const { rules } = firewall;
   if (!Array.isArray(rules) || rules.length > MAX_RULES) throw new ProjectFileError(`firewall.rules must be a list of at most ${MAX_RULES} rules`);
 
   const lines = ruleLines(text);
@@ -136,5 +141,5 @@ export function parseProjectFile(text: string): { items: ProjectItem[]; skipped:
     hosts.add(parsed[0].host);
     return parsed;
   });
-  return { items, skipped };
+  return { items, skipped, firewall: true };
 }

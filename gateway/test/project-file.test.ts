@@ -28,8 +28,10 @@ describe('parseProjectFile', () => {
     expect(parseProjectFile(text).items.map((i) => i.key)).toEqual(['registry.npmjs.org', 'api.github.com', 'api.github.com/repos/infosupport/*', 'telemetry.example.com']);
   });
 
-  it('skips unknown top-level sections, and a file without firewall rules has none', () => {
-    expect(parseProjectFile(JSON.stringify({ version: 1, env: {} }))).toEqual({ items: [], skipped: ['env'] });
+  it('skips unknown top-level sections; without firewall.rules the file says nothing about the firewall', () => {
+    expect(parseProjectFile(JSON.stringify({ version: 1, env: {} }))).toEqual({ items: [], skipped: ['env'], firewall: false });
+    expect(parseProjectFile(JSON.stringify({ version: 1, firewall: {} })).firewall).toBe(false);
+    expect(parseProjectFile(JSON.stringify({ version: 1, firewall: { rules: [] } }))).toEqual({ items: [], skipped: [], firewall: true });
   });
 
   it.each([
@@ -45,6 +47,7 @@ describe('parseProjectFile', () => {
     ['a path without a slash', file([{ host: 'a.com', action: 'allow', paths: ['x'] }]), /paths/],
     ['a duplicate host', file([{ host: 'a.com', action: 'allow' }, { host: 'A.com', action: 'deny' }]), /rules\[1\].*more than once/],
     ['an unknown firewall field', JSON.stringify({ version: 1, firewall: { rule: [] } }), /firewall: unknown field "rule"/],
+    ['rules: null', JSON.stringify({ version: 1, firewall: { rules: null } }), /firewall.rules must be a list/],
   ])('refuses %s', (_name, text, error) => {
     expect(() => parseProjectFile(text as string)).toThrow(error as RegExp);
   });

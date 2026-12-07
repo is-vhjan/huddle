@@ -154,8 +154,10 @@ export class ProjectRulesReviewComponent {
     for (const o of other?.pending ?? []) if (o.item.key === c.item.key) this.choices.delete(keyOf(other!.folder, o.id));
   }
 
+  /** Select all marks every pending change Apply; Deselect all takes back every choice in the file, also one Apply put on a declined host. */
   selectAll(f: ProjectRulesFile, on: boolean): void {
-    for (const c of f.pending) this.set(f, c, on ? 'apply' : 'later', true);
+    if (on) for (const c of f.pending) this.set(f, c, 'apply', true);
+    else for (const c of [...f.pending, ...f.declined]) this.choices.delete(keyOf(f.folder, c.id));
   }
 
   what(c: ProjectRuleChange): string {
@@ -172,6 +174,7 @@ export class ProjectRulesReviewComponent {
 
   label(c: ProjectRuleChange): string {
     if (c.label === 'waiting') return `waiting since ${this.ago(c.since ?? 0)}`;
+    if (c.label === 'declined-earlier' && c.kind === 'remove') return 'you kept an earlier version of this rule';
     if (c.label === 'declined-earlier') return `you declined an earlier version${c.declinedCommit?.sha ? ` (${c.declinedCommit.sha.slice(0, 7)})` : ''}`;
     return 'new';
   }

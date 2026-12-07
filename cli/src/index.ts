@@ -212,7 +212,8 @@ Start options:
   --image <image>                    Use a specific image. Any Debian/Ubuntu/Alpine image works:
                                      Huddle builds it once with its own layer on top
   --empty                            Empty container without a workspace
-  --apply-project-rules              Apply all of huddle.json's rule changes unasked
+  --apply-project-rules              Make the container's rules match huddle.json unasked:
+                                     apply its changes and remove the rules it doesn't list
   --decline-project-rules            Decline all of them unasked (default: ask; without
                                      a terminal they wait for a review)
   --no-vscode-config                 Do not write the per-container attach config

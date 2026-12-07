@@ -12,7 +12,7 @@ const decision = (key: string, fingerprint: string, state: Decision['state'], mo
   entry: items([{ host: key.split('/')[0], action: fingerprint as 'allow' | 'deny' }])[0], ...more,
 });
 const diff = (fileItems: ReturnType<typeof items>, rows: RuleRow[] = [], decisions: Decision[] = [], git: GitInfo | null = null) =>
-  diffProjectRules(C, [{ folder: '/p', items: fileItems, git }], rows, decisions)[0];
+  diffProjectRules(C, [{ folder: '/p', items: fileItems, git, firewall: true }], rows, decisions)[0];
 const summary = (changes: { kind: string; item: { key: string }; label: string }[]) => changes.map((c) => `${c.kind} ${c.item.key} ${c.label}`);
 
 describe('diffProjectRules', () => {
@@ -72,8 +72,16 @@ describe('diffProjectRules', () => {
     expect(summary(diff([], [row('mine.com', 'deny')], [declined]).pending)).toEqual(['remove mine.com declined-earlier']);
   });
 
+  it('offers no removals when no file has firewall.rules: such a file says nothing about them', () => {
+    expect(diffProjectRules(C, [{ folder: '/p', items: [], git: null, firewall: false }], [row('mine.com', 'allow')], [])[0].pending).toEqual([]);
+    // One file listing its rules is enough; the removal is shown with that file.
+    const two = diffProjectRules(C, [{ folder: '/a', items: [], git: null, firewall: false }, { folder: '/b', items: [], git: null, firewall: true }],
+      [row('mine.com', 'allow')], []);
+    expect(two.map((d) => d.pending.map((c) => c.id))).toEqual([[], ['remove:mine.com:allow']]);
+  });
+
   it('offers no removals while a file could not be read, and none of a group or the team folder', () => {
-    expect(diffProjectRules(C, [{ folder: '/p', items: [], git: null }], [row('mine.com', 'allow')], [], false)[0].pending).toEqual([]);
+    expect(diffProjectRules(C, [{ folder: '/p', items: [], git: null, firewall: true }], [row('mine.com', 'allow')], [], false)[0].pending).toEqual([]);
     const d = diff([], [row('g.com', 'allow', { group_id: 1, group_name: 'G' })]);
     expect([d.pending, d.managed.map((c) => [c.id, c.managedBy])]).toEqual([[], [['remove:g.com:allow', 'group G']]]);
   });
@@ -117,8 +125,8 @@ describe('diffProjectRules', () => {
 
   it('marks two files that disagree on a rule', () => {
     const [a, b] = diffProjectRules(C, [
-      { folder: '/a', items: items([{ host: 'x.com', action: 'allow' }]), git: null },
-      { folder: '/b', items: items([{ host: 'x.com', action: 'deny' }]), git: null },
+      { folder: '/a', items: items([{ host: 'x.com', action: 'allow' }]), git: null, firewall: true },
+      { folder: '/b', items: items([{ host: 'x.com', action: 'deny' }]), git: null, firewall: true },
     ], [], []);
     expect([a.pending[0].conflict, b.pending[0].conflict]).toEqual(['/b', '/a']);
   });

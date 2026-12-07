@@ -150,6 +150,30 @@ describe.runIf(sqliteAvailable)('project rules', () => {
     await expect(pr.decideProjectRules(C, [{ folder: DIR, hash: hash!, decisions: {} }], offline)).rejects.toMatchObject({ status: 503, code: 'unavailable' });
   });
 
+  it('refuses a folder listed twice', async () => {
+    setFile([]);
+    await expect(pr.checkProjectRules(C, [DIR, DIR], pipe)).rejects.toMatchObject({ status: 400 });
+    const { hash } = await check();
+    await expect(pr.decideProjectRules(C, [{ folder: DIR, hash: hash! }, { folder: DIR, hash: hash! }], pipe)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('keeps decisions only on rules still in the file or the container', async () => {
+    dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('mine.com', ?, 'allow')`).run(C);
+    setFile([{ host: 'a.com', action: 'allow' }]);
+    await decide({});
+    const keys = () => (dbMod.db.prepare(`SELECT item_key FROM project_rule_decisions ORDER BY item_key`).all() as { item_key: string }[]).map((r) => r.item_key);
+    expect(keys()).toEqual(['a.com', 'mine.com']); // both Later
+    dbMod.db.prepare(`DELETE FROM rules WHERE domain = 'mine.com'`).run();
+    setFile([]);
+    await decide({});
+    expect(keys()).toEqual([]);
+  });
+
+  it('a reply without file text is "unavailable", not a crash', async () => {
+    const odd = { call: async () => ({}) } as any;
+    expect((await pr.checkProjectRules(C, [DIR], odd))[0]).toMatchObject({ status: 'unavailable' });
+  });
+
   it('changes a rule the user had', async () => {
     dbMod.db.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('a.com', ?, 'deny')`).run(C);
     setFile([{ host: 'a.com', action: 'allow', tlsInspection: false }]);

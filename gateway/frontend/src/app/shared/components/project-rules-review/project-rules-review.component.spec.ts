@@ -56,6 +56,19 @@ describe('project rules review', () => {
     expect(toDecisions([f], choices)[0].decisions).toEqual({ 'add:a.com:path-only': 'decline' });
   });
 
+  it('deselect all also takes back an Apply that a path put on its declined host', () => {
+    const f = file('/c', [change('add:a.com/x:allow', { needs: 'change:a.com:path-only' })], [change('change:a.com:path-only')]);
+    review.files = [f];
+    review.selectAll(f, true);
+    expect(toDecisions([f], choices)[0].decisions).toEqual({ 'add:a.com/x:allow': 'apply', 'change:a.com:path-only': 'apply' });
+    review.selectAll(f, false);
+    expect(choices.size).toBe(0);
+  });
+
+  it('a re-asked removal says the user kept an earlier version', () => {
+    expect(review.label(change('remove:a.com:allow', { label: 'declined-earlier' }))).toBe('you kept an earlier version of this rule');
+  });
+
   it('a declined rule can be applied after all', () => {
     review.set(files[0], files[0].declined[0], 'apply', false);
     expect(toDecisions(files, choices)[0].decisions).toEqual({ 'add:z.com:allow': 'apply' });

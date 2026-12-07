@@ -46,7 +46,8 @@ const what = (c: Change) => {
 /** One change as two or three lines: what, why, who, and what to watch out for. */
 export function describeChange(c: Change): string {
   const sign = c.kind === 'add' ? green('+') : c.kind === 'change' ? yellow('~') : red('−');
-  const label = c.label === 'waiting' ? `waiting since ${formatTime(c.since ?? 0)}` : c.label === 'declined-earlier' ? 'you declined an earlier version' : 'new';
+  const label = c.label === 'waiting' ? `waiting since ${formatTime(c.since ?? 0)}` : c.label !== 'declined-earlier' ? 'new'
+    : c.kind === 'remove' ? 'you kept an earlier version of this rule' : 'you declined an earlier version';
   const who = !c.commit ? '' : c.commit.sha === null ? 'not committed yet'
     : `${c.commit.author} · ${c.commit.sha.slice(0, 7)} · ${c.commit.summary} · ${formatTime(c.commit.time)}`;
   const removed = c.kind !== 'remove' ? '' : c.notFromFile ? ` ${cyan('[not from huddle.json]')}` : ' (removed from huddle.json)';

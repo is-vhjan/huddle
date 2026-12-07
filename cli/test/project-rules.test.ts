@@ -16,6 +16,7 @@ describe('describeChange', () => {
     expect(describeChange(change('add:b.com:deny', { commit: { sha: null } }))).toMatch(/\+ deny b\.com[\s\S]*not committed yet/);
     expect(describeChange(change('remove:c.com:allow', { notFromFile: true }))).toMatch(/− allow c\.com.*\[not from huddle\.json\]/);
     expect(describeChange(change('remove:d.com:allow'))).toMatch(/− allow d\.com \(removed from huddle\.json\)/);
+    expect(describeChange(change('remove:e.com:deny', { label: 'declined-earlier' }))).toMatch(/you kept an earlier version of this rule/);
   });
 });
 
